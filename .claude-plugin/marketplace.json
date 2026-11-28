@@ -1,12 +1,11 @@
 {
   "name": "langfuse-cli",
   "owner": {
-    "name": "dnvyrn",
-    "email": "31705329+dnvyrn@users.noreply.github.com"
+    "name": "dnvyrn"
   },
   "metadata": {
     "description": "Langfuse CLI skills for Claude Code",
-    "version": "2.7.0"
+    "version": "2.7.1"
   },
   "plugins": [
     {

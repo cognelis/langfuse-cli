@@ -10,6 +10,13 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+## [2.7.1] - 2026-11-28
+
+### Changed
+
+- Development, CI and npm packaging use Node.js 26. The npm CLI still supports Node.js 20 and newer.
+- Package and plugin metadata omit the maintainer email, and development notes use portable paths.
+
 ## [2.7.0] - 2026-11-12
 
 ### Added
@@ -65,7 +72,7 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ### Changed
 
-- Record the maintainer as `dnvyrn <31705329+dnvyrn@users.noreply.github.com>` and document Codex/Claude
+- Record the maintainer as `dnvyrn` and document Codex/Claude
   collaboration. Future commits include meaningful rationale and validation,
   with AI co-author trailers only for actual participants; history is unchanged.
 

@@ -6,7 +6,7 @@ The repository also ships one Agent Skill and plugin manifests, so Codex and Cla
 
 ## Install
 
-Node.js 20+ or Bun. The CLI has zero runtime dependencies.
+Node.js 20+ or Bun. Development, CI and npm packaging use Node.js 26 (see `.node-version`). The CLI has zero runtime dependencies.
 
 ```sh
 npm i -g @cognelis/langfuse-cli
@@ -397,7 +397,7 @@ metadata mirror (JSON with `tag_name`). It is independent of service profiles.
 
 ## Contributors
 
-Maintained by **dnvyrn** (`31705329+dnvyrn@users.noreply.github.com`), with Codex and Claude available as AI collaborators. Actual participation is recorded per commit. See [Contributors](https://github.com/cognelis/langfuse-cli/blob/main/CONTRIBUTORS.md) and the [commit policy](https://github.com/cognelis/langfuse-cli/blob/main/docs/commit-conventions.md).
+Maintained by **dnvyrn**, with Codex and Claude available as AI collaborators. Actual participation is recorded per commit. See [Contributors](https://github.com/cognelis/langfuse-cli/blob/main/CONTRIBUTORS.md) and the [commit policy](https://github.com/cognelis/langfuse-cli/blob/main/docs/commit-conventions.md).
 
 For the informational `package` and `skill` rows, `pass` means the inspection
 completed; the message states whether an update or reload is needed.

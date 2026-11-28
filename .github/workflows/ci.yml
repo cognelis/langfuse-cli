@@ -30,6 +30,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Node
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -51,18 +57,26 @@ jobs:
         run: bun run conformance:all
 
       - name: Smoke-test built CLI
-        run: bun bin/langfuse-cli.mjs --help
+        run: node bin/langfuse-cli.mjs --help
 
       - name: Verify version consistency and changelog
         run: bun run release:check
 
       - name: Smoke-test completion callback
         run: |
-          bun bin/langfuse-cli.mjs completion zsh > /dev/null
-          bun bin/langfuse-cli.mjs __complete api prompts | grep -q '^list'
+          node bin/langfuse-cli.mjs completion zsh > /dev/null
+          node bin/langfuse-cli.mjs __complete api prompts | grep -q '^list'
 
       # The release pipeline's own build path, run on every push so a broken
       # release script surfaces here rather than under a tag that is already
       # public. It compiles the standalone executable and then starts it.
       - name: Build and smoke-test the standalone executable
         run: bun scripts/build-release.ts build --target bun-linux-x64
+
+      - name: Test the built CLI on the oldest supported Node LTS
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v5.0.0
+        with:
+          node-version: 20
+          package-manager-cache: false
+
+      - run: node bin/langfuse-cli.mjs api prompts --help
