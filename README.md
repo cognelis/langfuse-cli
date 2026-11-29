@@ -217,6 +217,8 @@ completion zsh|bash|fish
 
 ## Output contract
 
+When reviewing an API command, append `--help` to its operation arguments to see the accepted inputs without reading its body file. Use a fixed bundled API version for offline discovery.
+
 Successful JSON output has a stable versioned envelope:
 
 ```json

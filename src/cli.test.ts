@@ -1319,6 +1319,13 @@ describe("profile descriptions", () => {
 });
 
 describe.skipIf(!contractsLoaded)("api help", () => {
+  test("trailing --help after operation options prints usage without reading the request body", () =>
+    scratchCli(async (cli) => {
+      const result = await cli("api", "prompts", "create", "--body-file", "missing.json", "--help");
+      expect(result.stderr).toBe("");
+      expect(result.stdout).toContain("Usage: langfuse-cli api prompts create");
+    }));
+
   test("--help after a resource or an action prints that help", () =>
     scratchCli(async (cli) => {
       const resource = await cli("api", "projects", "--help");

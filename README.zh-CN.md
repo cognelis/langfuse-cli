@@ -154,6 +154,8 @@ completion zsh|bash|fish
 
 ## 终端与脚本输出
 
+可在操作参数后追加 `--help` 查看该命令的用法，无需读取请求体文件。离线查询帮助时请选择固定的内置 API 版本。
+
 ```json
 {
   "schemaVersion": "1",

@@ -1428,7 +1428,7 @@ export async function runApi(
     return;
   }
   const operation = operationByCommand(contract, resource, args[1]);
-  if (args[2] === "help" || args[2] === "--help" || args[2] === "-h") {
+  if (args[2] === "help" || args[2] === "-h" || args.slice(2).includes("--help")) {
     printOperationHelp(operation);
     return;
   }
