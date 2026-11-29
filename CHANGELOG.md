@@ -10,10 +10,11 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+## [2.7.2] - 2026-11-29
+
 ### Changed
 
 - Show operation help even after request options, before reading any request-body file.
-
 - Recognize Skill versions with inline YAML comments in local diagnostics and provide bilingual README guides.
 
 ## [2.7.1] - 2026-11-28
