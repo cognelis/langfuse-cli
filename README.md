@@ -1,19 +1,28 @@
 # langfuse-cli
 
-`langfuse-cli` is a command-line client for repeatable [Langfuse](https://langfuse.com) work in terminals, CI jobs, and JSON pipelines. It keeps the secret key in the operating-system credential store, so a working setup never leaves a key in a dotfile, in an environment variable on disk, or in your shell history.
+**English** · [简体中文](README.zh-CN.md)
+
+Use `langfuse-cli` to work with [Langfuse](https://langfuse.com) prompts, observations, datasets, and scores from your terminal or CI. Named profiles keep projects separate. Interactive commands show tables, and scripts can consume JSON.
 
 The repository also ships one Agent Skill and plugin manifests, so Codex and Claude Code can use the CLI without inventing commands or handling credentials.
 
-## Install
+[Install](#install) · [Authenticate](#authenticate) · [Query Langfuse](#query-langfuse) · [Shell completion](#shell-completion) · [Offline API request plans](#offline-api-request-plans)
 
-Node.js 20+ or Bun. Development, CI and npm packaging use Node.js 26 (see `.node-version`). The CLI has zero runtime dependencies.
+## Quick start
+
+Install with Node.js 20+. Enter the Langfuse host and project keys when prompted. After the connection check succeeds, list up to five prompts in that project.
 
 ```sh
-npm i -g @cognelis/langfuse-cli
+npm install -g @cognelis/langfuse-cli
 langfuse-cli --version
+langfuse-cli init
+langfuse-cli doctor --json
+langfuse-cli api prompts list --limit 5
 ```
 
-Or from a checkout:
+## Install
+
+Node.js 20+ or Bun. Development, CI and npm packaging use Node.js 26 (see `.node-version`). The CLI has zero runtime dependencies. To install from a checkout:
 
 ```sh
 bun install
@@ -34,9 +43,8 @@ embedded, for macOS, Linux and Windows on both x86-64 and arm64:
 ```sh
 # pick the asset for your platform: langfuse-cli-{darwin,linux}-{arm64,amd64}
 # or langfuse-cli-windows-{arm64,amd64}.exe
-curl -fsSL -o langfuse-cli \
-  https://github.com/cognelis/langfuse-cli/releases/latest/download/langfuse-cli-darwin-arm64
-chmod +x langfuse-cli && ./langfuse-cli --version
+curl -fLO https://github.com/cognelis/langfuse-cli/releases/latest/download/langfuse-cli-darwin-arm64
+curl -fLO https://github.com/cognelis/langfuse-cli/releases/latest/download/checksums.txt
 ```
 
 Each asset is built and started on a runner of its own platform before the
@@ -44,7 +52,8 @@ release is published, and `checksums.txt` in the same release verifies a
 download:
 
 ```sh
-shasum -a 256 --ignore-missing -c checksums.txt
+shasum -a 256 --ignore-missing -c checksums.txt &&
+  chmod +x langfuse-cli-darwin-arm64 && ./langfuse-cli-darwin-arm64 --version
 ```
 
 Or build it from a checkout:
@@ -352,7 +361,7 @@ config cannot corrupt the shell's display.
 This is a fork of [`langfuse/langfuse-cli`](https://github.com/langfuse/langfuse-cli), maintained as a companion to `signoz-cli` with the same operational contract: keyring-backed credentials, named profiles, an ordered `doctor`, a versioned JSON envelope, stable exit codes, and a bundled agent skill. It diverges from upstream deliberately:
 
 - `--secret-key` was removed; use `auth login` or `LANGFUSE_SECRET_KEY`.
-- `--output <path>` became `--out-file <path>`; `--output` no longer selects a format.
+- Use `--out-file <path>` to write the response to a file.
 - `--json` now emits the versioned envelope rather than `{status, headers, body}`.
 - `get-skill` became `skills install`.
 - `completion zsh|bash|fish` was added, backed by a `__complete` callback.
@@ -428,7 +437,7 @@ again afterward, then reload the agent context. File alignment does not prove
 that the running agent loaded the new Skill. Doctor remains the connection and
 version overview; this command provides per-file installation detail.
 
-## offline API request plans
+## Offline API request plans
 
 ```sh
 langfuse-cli --api-version 4.16.0 --dry-run --output json api prompts create --type text --name draft --prompt 'Hello {{name}}'

@@ -65,3 +65,10 @@ describe("doctor maintenance checks", () => {
     } finally { globalThis.fetch = original; }
   });
 });
+
+test("reads a Skill version with a YAML inline comment", () => {
+  for (const value of ['1.2.3', '"1.2.3"', "'1.2.3'"]) {
+    expect(skillVersion(`---\nversion: ${value}  # pinned locally\n---\n`)).toBe("1.2.3");
+  }
+  expect(skillVersion("---\nversion: 1.2.3#invalid\n---")).toBeUndefined();
+});

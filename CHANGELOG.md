@@ -10,6 +10,10 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+### Changed
+
+- Recognize Skill versions with inline YAML comments in local diagnostics and provide bilingual README guides.
+
 ## [2.7.1] - 2026-11-28
 
 ### Changed
