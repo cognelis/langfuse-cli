@@ -10,15 +10,31 @@ The repository also ships one Agent Skill and plugin manifests, so Codex and Cla
 
 ## Quick start
 
-Install with Node.js 20+. Enter the Langfuse host and project keys when prompted. After the connection check succeeds, list up to five prompts in that project.
+Install with Node.js 20+.
 
 ```sh
 npm install -g @cognelis/langfuse-cli
 langfuse-cli --version
+```
+
+Before connecting, you can [generate an offline request plan](#offline-preview-and-file-output) without a profile or credentials.
+
+Enter the Langfuse host and project keys when prompted. After the connection check succeeds, list up to five prompts in that project.
+
+```sh
 langfuse-cli init
 langfuse-cli doctor --json
 langfuse-cli api prompts list --limit 5
 ```
+
+### Scripting quick reference
+
+| Command | Result to read |
+| --- | --- |
+| `langfuse-cli --version` | Bare package version. |
+| `langfuse-cli version --json` | Package version in `.data.version`. |
+| `langfuse-cli profile list --json`, `langfuse-cli config show --json` | An empty configuration returns `.data.current` as `null` and `.data.profiles` as `[]`. |
+| `langfuse-cli skills status --json` | Read `.data[].status` for each installation. A `missing` entry can accompany exit code 0 when inspection succeeds. |
 
 ## Install
 
@@ -140,13 +156,15 @@ Run the read-only diagnostic before remote automation or when a connection fails
 langfuse-cli doctor --json
 ```
 
-It checks the CLI version, connection configuration, credential availability, API connectivity, and authentication **in that order** — nothing downstream is meaningful until the step before it passes. A completed run always writes its ordered `pass`/`fail`/`skipped` report to stdout, then exits with the code matching the first failure, so scripts should capture stdout before testing the status.
+It checks the CLI version, connection configuration, credential availability, API connectivity, and authentication **in that order** — nothing downstream is meaningful until the step before it passes. A completed run without `--out-file` writes its ordered `pass`/`fail`/`skipped` report to stdout, then exits with the code matching the first failure, so scripts should capture stdout before testing the status.
 
 A last `contract` check compares the server version from that same health probe with the API contract in use. When `--api-version auto` would pick a different contract — a self-hosted Langfuse 3.162.0 against the bundled 4.16.0, for example — its message names both versions and the fix: `langfuse-cli profile update <profile> --api-version auto`, or `--api-version auto` / `LANGFUSE_API_VERSION=auto` without a profile. It is advice, so the check passes and never changes `healthy` or the exit code:
 
 ```text
 contract        pass    API contract 4.16.0 does not fit Langfuse 3.162.0 (auto picks 3.150.0): run `langfuse-cli profile update selfhosted --api-version auto`
 ```
+
+On a failed check, `doctor --no-update-check --json --out-file report.json` preserves the previous file and still prints the diagnostic report to stdout. Check the exit code and read `.data.healthy` and `.data.checks`.
 
 ## Query Langfuse
 
@@ -167,7 +185,8 @@ langfuse-cli api prompts create --type chat --name support \
 
 # Observations, traces, datasets, scores
 langfuse-cli api observations list --limit 10
-langfuse-cli api observations list --trace-id <trace-id>
+# Set TRACE_ID to a trace ID from this project.
+langfuse-cli api observations list --trace-id "$TRACE_ID"
 langfuse-cli api observations list --is-root-observation   # booleans: --flag, --flag=false or --no-flag
 langfuse-cli api datasets list
 langfuse-cli api dataset-items list --dataset-name my-dataset
@@ -175,7 +194,7 @@ langfuse-cli api scores list --limit 20
 
 # Fetch every page of a paginated list (page- and cursor-based), max 1000 items
 langfuse-cli api observations list --all
-langfuse-cli api observations list --limit 100 --all --max-items 5000
+langfuse-cli api observations list --limit 100 --all --max-items 5000 --json  # Check .data.meta.truncated for a partial result.
 
 # Preview the request without sending it
 langfuse-cli api observations list --limit 5 --curl
@@ -264,7 +283,7 @@ Table output matches signoz-cli: a header over a dashed rule, columns sized to
 their widest cell, `key: value` blocks with aligned colons, and the trailing
 `Profile:` line on stderr so stdout stays clean even when a table is piped.
 
-Diagnostics and warnings go to stderr; stdout stays clean for pipelines. The single exception is `doctor`, whose report *is* the result and so is written to stdout even when it exits nonzero. `--out-file <path>` writes the response body to a file instead of stdout.
+Diagnostics and warnings go to stderr; stdout stays clean for pipelines. The single exception is `doctor`, whose report *is* the result and so is written to stdout even when it exits nonzero. On success, `--out-file <path>` atomically exports the selected output and leaves stdout empty.
 
 ## Exit codes
 
@@ -275,10 +294,40 @@ Diagnostics and warnings go to stderr; stdout stays clean for pipelines. The sin
 | 2 | Invalid command or input (usage); no request sent |
 | 3 | Missing or invalid configuration/credentials; no request sent |
 | 4 | Network, DNS, TLS, timeout, or unusable version-detection/pagination response |
-| 5 | The API responded with a non-success HTTP status (response is still printed) |
+| 5 | HTTP request rejected. In JSON mode stdout is empty and stderr contains `error.code` and the HTTP status in `error.message`. The CLI omits the server response body. |
 | 6 | Local file or bundled-contract failure |
 
 ## Install the agent skill
+
+Read the bundled guide offline with `langfuse-cli skills show`.
+
+### Inspect Skill installations
+
+```sh
+langfuse-cli skills status --target codex --output json
+langfuse-cli skills status --target claude --output json
+```
+
+`--target all` is the default. This read-only, offline command inspects the same
+managed global installation locations as `skills install`, honoring
+`CLAUDE_CONFIG_DIR`, and works without valid connection configuration. It does
+not call the service, open the credential store, create directories, or change
+files.
+
+Each result includes `bundledVersion`, `installedVersion` (null when unknown),
+`changedFiles`, `missingFiles`, and `unreadableFiles`. Status is `current` when
+all managed bytes match, `missing` when SKILL.md is absent, `unreadable` when a
+managed path cannot be read as a regular file, and `different` for other changes
+or missing references. Even same-version edits are detected. Unmanaged files
+are outside this comparison and remain untouched.
+
+Exit 0 means inspection completed; scripts must inspect the result statuses.
+Review local customizations before an intended `skills install`, verify status
+again afterward, then reload the agent context. File alignment does not prove
+that the running agent loaded the new Skill. Doctor remains the connection and
+version overview; this command provides per-file installation detail.
+
+### Install for your agent
 
 ```sh
 # Install for both Codex and Claude Code (default)
@@ -413,32 +462,6 @@ Maintained by **dnvyrn**, with Codex and Claude available as AI collaborators. A
 For the informational `package` and `skill` rows, `pass` means the inspection
 completed; the message states whether an update or reload is needed.
 
-## Inspect Skill installations
-
-```sh
-langfuse-cli skills status --target codex --output json
-langfuse-cli skills status --target claude --output json
-```
-
-`--target all` is the default. This read-only, offline command inspects the same
-managed global installation locations as `skills install`, honoring
-`CLAUDE_CONFIG_DIR`, and works without valid connection configuration. It does
-not call the service, open the credential store, create directories, or change
-files.
-
-Each result includes `bundledVersion`, `installedVersion` (null when unknown),
-`changedFiles`, `missingFiles`, and `unreadableFiles`. Status is `current` when
-all managed bytes match, `missing` when SKILL.md is absent, `unreadable` when a
-managed path cannot be read as a regular file, and `different` for other changes
-or missing references. Even same-version edits are detected. Unmanaged files
-are outside this comparison and remain untouched.
-
-Exit 0 means inspection completed; scripts must inspect the result statuses.
-Review local customizations before an intended `skills install`, verify status
-again afterward, then reload the agent context. File alignment does not prove
-that the running agent loaded the new Skill. Doctor remains the connection and
-version overview; this command provides per-file installation detail.
-
 ## Offline API request plans
 
 ```sh
@@ -540,6 +563,8 @@ langfuse-cli api prompts list --limit 10 --all=false
 langfuse-cli api prompts list --limit 10 --all=true --max-items 50
 ```
 
+With `--all --json`, check `.data.meta.truncated` before treating the export as complete. If more items remain at `--max-items` (default 1000) or at the 100-request cap, the CLI returns the collected items, sets `truncated` to `true`, warns on stderr and exits 0.
+
 Omitting `--all` or setting `--all=false` makes one request, even if the server
 reports more pages. Bare `--all` and `--all=true` enable traversal within the
 existing item/page caps. Use equals for explicit boolean values, not `--all false`.
@@ -547,3 +572,19 @@ Other values fail instead of silently fetching all pages. `--max-items` requires
 traversal to be enabled and a positive safe integer (at most 9007199254740991).
 A successful single-page result is not proof that the complete result was read.
 Migration: scripts passing `--all=false` now get the requested single-page behavior.
+
+## Offline preview and file output
+
+Preview the request offline.
+
+```sh
+langfuse-cli --dry-run --api-version 4.16.0 api prompts list --out-file plan.json
+```
+
+With a configured connection, run the query and save its result.
+
+```sh
+langfuse-cli --api-version 4.16.0 api prompts list --out-file result.json
+```
+
+For Tab completion, see [Shell completion](#shell-completion).

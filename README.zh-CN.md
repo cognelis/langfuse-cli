@@ -8,15 +8,31 @@
 
 ## 快速开始
 
-使用 Node.js 20+ 安装。在提示中输入 Langfuse 地址和项目密钥。连接检查通过后，列出该项目的前五个提示词。
+使用 Node.js 20+ 安装。
 
 ```sh
 npm install -g @cognelis/langfuse-cli
 langfuse-cli --version
+```
+
+连接前可以先[生成离线请求计划](#离线预览与文件导出)，无需配置 profile 或凭据。
+
+在提示中输入 Langfuse 地址和项目密钥。连接检查通过后，列出该项目的前五个提示词。
+
+```sh
 langfuse-cli init
 langfuse-cli doctor --json
 langfuse-cli api prompts list --limit 5
 ```
+
+### 脚本速查
+
+| 命令 | 脚本读取的结果 |
+| --- | --- |
+| `langfuse-cli --version` | 仅包版本号。 |
+| `langfuse-cli version --json` | 包版本号在 `.data.version`。 |
+| `langfuse-cli profile list --json`、`langfuse-cli config show --json` | 空配置的 `.data.current` 为 `null`，`.data.profiles` 为 `[]`。 |
+| `langfuse-cli skills status --json` | 逐项读取 `.data[].status`。检查成功返回 0，其中仍可有 `missing` 项。 |
 
 ## 安装
 
@@ -91,6 +107,8 @@ langfuse-cli doctor --json
 
 `doctor` 依次检查 CLI 版本、配置、凭据、API 连通性和认证。即使诊断失败，报告仍写到 stdout，退出码对应首个失败项。`contract` 会比较服务器版本和当前 API 快照，给出切换建议，例如改用 `--api-version auto`。这条建议不影响连接健康状态。
 
+检查失败时，`doctor --no-update-check --json --out-file report.json` 会保留原文件，诊断报告仍输出到 stdout。脚本应检查退出码，并读取 `.data.healthy` 和 `.data.checks`。
+
 ## 查询 Langfuse
 
 `api help` 列出资源，`api help <resource> <action>` 展示参数及用法。以下包括查询和创建提示词的示例；`api prompts create` 会向当前项目写入数据。
@@ -112,7 +130,8 @@ langfuse-cli api prompts create --type chat --name support \
 
 # 观测记录、链路、数据集和评分
 langfuse-cli api observations list --limit 10
-langfuse-cli api observations list --trace-id <trace-id>
+# 将 TRACE_ID 设为项目中已有的 trace ID。
+langfuse-cli api observations list --trace-id "$TRACE_ID"
 langfuse-cli api observations list --is-root-observation   # 布尔选项：--flag、--flag=false 或 --no-flag
 langfuse-cli api datasets list
 langfuse-cli api dataset-items list --dataset-name my-dataset
@@ -120,7 +139,7 @@ langfuse-cli api scores list --limit 20
 
 # 自动翻页，默认最多读取 1000 项
 langfuse-cli api observations list --all
-langfuse-cli api observations list --limit 100 --all --max-items 5000
+langfuse-cli api observations list --limit 100 --all --max-items 5000 --json  # 读取 .data.meta.truncated 判断结果是否被截断。
 
 # 预览请求，不发送
 langfuse-cli api observations list --limit 5 --curl
@@ -190,7 +209,7 @@ prod
 test
 ```
 
-表格的 profile 信息及一般诊断写到 stderr。`doctor` 的检查报告属于结果，写到 stdout。`--out-file <path>` 将响应体写入文件。
+表格的 profile 信息及一般诊断写到 stderr。`doctor` 的检查报告属于结果，写到 stdout。成功时，`--out-file <path>` 将所选格式的结果原子写入文件，stdout 为空。
 
 ## 退出码
 
@@ -201,10 +220,21 @@ test
 | 2 | 命令或输入无效，未发送请求 |
 | 3 | 配置或凭据缺失、无效，未发送请求 |
 | 4 | 网络、DNS、TLS、超时，或版本探测、分页响应不可用 |
-| 5 | API 返回非成功 HTTP 状态，仍可读取响应 |
+| 5 | HTTP 请求被拒绝。JSON 模式下 stdout 为空，stderr 的 `error.code` 给出错误码，`error.message` 包含 HTTP 状态。CLI 省略服务端响应正文。 |
 | 6 | 本地文件或内置 API 快照错误 |
 
 ## 安装和检查 Agent Skill
+
+运行 `langfuse-cli skills show` 可离线阅读随包指南。
+
+```sh
+langfuse-cli skills status --target codex --output json
+langfuse-cli skills status --target claude --output json
+```
+
+`skills status` 离线比较每个受管理文件，即使版本号相同也能检测改动。结果包含 `bundledVersion`、`installedVersion`、`changedFiles`、`missingFiles`、`unreadableFiles`。退出 0 表示检查完成；脚本还应读取各项状态。检查本地定制后再重装并重新加载 Agent。
+
+### 安装到目标 Agent
 
 ```sh
 # 默认安装到 Codex 和 Claude Code
@@ -215,13 +245,6 @@ langfuse-cli skills install --target claude
 ```
 
 Skill 和引用文档随包分发，安装时无需联网或配置 Langfuse。默认安装到 Codex 的 `~/.agents/skills/langfuse` 和 Claude Code 的 `$CLAUDE_CONFIG_DIR/skills/langfuse`（默认在 `~/.claude` 下）。重复运行会更新受管理的文件。
-
-```sh
-langfuse-cli skills status --target codex --output json
-langfuse-cli skills status --target claude --output json
-```
-
-`skills status` 离线比较每个受管理文件，即使版本号相同也能检测改动。结果包含 `bundledVersion`、`installedVersion`、`changedFiles`、`missingFiles`、`unreadableFiles`。退出 0 表示检查完成；脚本还应读取各项状态。检查本地定制后再重装并重新加载 Agent。
 
 ### 通过插件安装
 
@@ -318,6 +341,8 @@ langfuse-cli api prompts list --limit 10 --all=false
 langfuse-cli api prompts list --limit 10 --all=true --max-items 50
 ```
 
+使用 `--all --json` 导出时，读取 `.data.meta.truncated` 判断结果是否完整。如果达到 `--max-items`（默认 1000 条）或 100 次请求上限时仍有数据，CLI 返回已收集的条目，将 `truncated` 设为 `true`，向 stderr 输出提示，并以 0 退出。
+
 默认或 `--all=false` 只发一次请求。`--all` 或 `--all=true` 开启翻页；`--max-items` 只能用于自动翻页，取正的安全整数。显式布尔值写作 `--all=false`。单页请求成功时，服务端可能仍有下一页。
 
 ## 版本检查、上游与贡献
@@ -327,3 +352,19 @@ langfuse-cli api prompts list --limit 10 --all=true --max-items 50
 本项目派生自 [Langfuse 官方 CLI](https://github.com/langfuse/langfuse-cli)，沿用多版本 OpenAPI 快照和一致性测试。迁移时用 `auth login` 或环境变量提供密钥，用 `--out-file` 保存响应，用 `--output` 选格式，用 `skills install` 安装 Skill。
 
 [Langfuse API 参考](https://api.reference.langfuse.com/) · [维护与构建](MAINTENANCE.md) · [一致性测试](conformance/README.md) · [变更记录](CHANGELOG.md) · [贡献者](CONTRIBUTORS.md)
+
+## 离线预览与文件导出
+
+离线生成请求计划。
+
+```sh
+langfuse-cli --dry-run --api-version 4.16.0 api prompts list --out-file plan.json
+```
+
+配置连接后，执行实际查询并保存结果。
+
+```sh
+langfuse-cli --api-version 4.16.0 api prompts list --out-file result.json
+```
+
+Tab 补全配置见[Shell 补全](#shell-补全)。
