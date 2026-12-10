@@ -94,7 +94,7 @@ async function scratchCli(
   try {
     await fn((...args) =>
       captureOutput(() =>
-        run(["node", "langfuse-cli", "--config-file", join(directory, "config.json"), ...args]),
+        run(["node", "langfuse-cli", ...(args.includes("--config-file") ? [] : ["--config-file", join(directory, "config.json")]), ...args]),
       ),
     );
   } finally {
@@ -172,7 +172,7 @@ describe("removed flags", () => {
       );
 
       expect(output.stderr).toContain("Unknown --output value");
-      expect(output.stderr).toContain("auto, table, json or raw");
+      expect(output.stderr).toContain("auto, table, text, json or raw");
       expect(process.exitCode).toBe(2);
     } finally {
       process.exitCode = originalExitCode ?? 0;
@@ -485,7 +485,7 @@ paths:
     });
   });
 
-  test("uses last-wins for repeated scalar body flags and appends arrays", async () => {
+  test("rejects repeated scalar body flags and appends arrays", async () => {
     const operation: ApiOperation = {
       ...promptGet,
       key: "POST /api/public/widgets",
@@ -512,10 +512,9 @@ paths:
       },
     };
 
+    await expect(parseOperationInput(operation, ["--content", "first", "--content", "second"])).rejects.toThrow("more than once");
     expect(
       await parseOperationInput(operation, [
-        "--content",
-        "first",
         "--content",
         "second",
         "--tags",
@@ -1196,30 +1195,15 @@ describe("exit code taxonomy", () => {
   });
 
   test("HTTP failures set exit code 5", async () => {
-    const originalExitCode = process.exitCode;
-    process.exitCode = undefined;
-    try {
-      await captureOutput(() =>
-        writeResult(
-          { status: 404, headers: {}, body: { message: "nope" }, ok: false },
-          {
-            host: "https://example.com",
-            timeoutMs: 1000,
-            json: true,
-            curl: false,
-            showSecrets: false,
-          },
-        ),
-      );
-      expect(process.exitCode).toBe(5);
-    } finally {
-      process.exitCode = originalExitCode ?? 0;
-    }
+    await expect(writeResult(
+      { status: 404, headers: {}, body: { message: "nope" }, ok: false },
+      {host: "https://example.com", timeoutMs: 1000, outputMode: "json"},
+    )).rejects.toMatchObject({exitCode: 5});
   });
 });
 
 describe("result output", () => {
-  test("writes an empty file for an empty response body", async () => {
+  test("exports an empty response as a JSON null payload", async () => {
     const directory = await mkdtemp(join(tmpdir(), "langfuse-cli-test-"));
     const output = join(directory, "response.json");
     try {
@@ -1228,7 +1212,7 @@ describe("result output", () => {
         {
           host: "http://localhost",
           timeoutMs: 1_000,
-          outputMode: "default",
+          outputMode: "json",
           curl: false,
           showSecrets: false,
           outFile: output,
@@ -1238,7 +1222,7 @@ describe("result output", () => {
         },
       );
 
-      expect(await Bun.file(output).text()).toBe("");
+      expect((await Bun.file(output).json()).data).toBeNull();
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -1271,13 +1255,13 @@ describe("profile descriptions", () => {
         "--public-key", "pk-lf-prod",
         "--description", "Production traces",
       );
-      expect(added.data.description).toBe("Production traces");
+      expect(added.data).toMatchObject({name: "prod", profile: "prod", description: "Production traces"});
       await cli(
         "profile", "add", "test",
         "--host", "https://test.langfuse.example.com",
         "--public-key", "pk-lf-test",
       );
-      const listed = (await cli("profile", "list")).data as Array<Record<string, unknown>>;
+      const listed = (await cli("profile", "list")).data.profiles as Array<Record<string, unknown>>;
       expect(listed.find((profile) => profile.name === "prod")?.description).toBe(
         "Production traces",
       );
@@ -1287,13 +1271,17 @@ describe("profile descriptions", () => {
 
       // A description alone keeps the host, so the stored secret is not cleared.
       const updated = await cli("profile", "update", "test", "--description", "Shared test project");
-      expect(updated.data.description).toBe("Shared test project");
+      expect(updated.data).toMatchObject({name: "test", profile: "test", description: "Shared test project"});
       expect(updated.data.secretCleared).toBe(false);
-      expect((await cli("profile", "show", "test")).data.description).toBe(
-        "Shared test project",
-      );
+      expect((await cli("profile", "show", "test")).data).toMatchObject({name: "test", profile: "test", description: "Shared test project"});
       const cleared = await cli("profile", "update", "test", "--description", "");
       expect(cleared.data).not.toHaveProperty("description");
+      for (const group of ["config", "profile"]) {
+        expect((await cli(group, "use", "test")).data).toMatchObject({profile: "test", current: "test"});
+      }
+      expect((await cli("profile", "remove", "prod")).data).toMatchObject({
+        name: "prod", profile: "prod", removed: true, currentProfile: "test",
+      });
 
       const invalid = await captureOutput(() =>
         run(argv("profile", "update", "test", "--description", "two\nlines")),
@@ -1400,7 +1388,7 @@ describe("profile API versions", () => {
         "--host", "https://cloud.langfuse.com",
         "--public-key", "pk-lf-cloud",
       );
-      const listed = (await json("profile", "list")).data as Array<Record<string, unknown>>;
+      const listed = (await json("profile", "list")).data.profiles as Array<Record<string, unknown>>;
       expect(listed.find((profile) => profile.name === "selfhosted")?.apiVersion).toBe("auto");
       expect(listed.find((profile) => profile.name === "cloud")).not.toHaveProperty("apiVersion");
 
@@ -1427,6 +1415,7 @@ describe("profile API versions", () => {
           "--public-key", "pk-lf-self",
           "--api-version", saved,
         );
+        await cli("profile", "use", "selfhosted");
         expect(await current()).toBe(saved);
         process.env.LANGFUSE_API_VERSION = fromEnvironment;
         expect(await current()).toBe(fromEnvironment);
@@ -1554,7 +1543,7 @@ describe.skipIf(!contractsLoaded)("doctor contract check", () => {
       process.exitCode = 0;
       const profiles = await cli("--json", "profile", "list");
       expect(process.exitCode).toBe(0);
-      expect(JSON.parse(profiles.stdout).data).toEqual([]);
+      expect(JSON.parse(profiles.stdout).data).toEqual({current: null, profiles: []});
       expect(calls).toBe(0);
     } finally {
       globalThis.fetch = originalFetch;
@@ -1714,9 +1703,9 @@ describe.skipIf(!contractsLoaded)("offline API discovery", () => {
         expect(JSON.parse(offline.stdout).data.length).toBeGreaterThan(0);
         const out = join(dir, "keep.json");
         await writeFile(out, "unchanged");
-        await cli("--out-file", out, "api", "search", "prompts");
-        expect(process.exitCode).toBe(2);
-        expect(await readFile(out, "utf8")).toBe("unchanged");
+        expect((await cli("--out-file", out, "api", "search", "prompts")).stdout).toBe("");
+        expect(process.exitCode).toBe(0);
+        expect(JSON.parse(await readFile(out, "utf8")).data.length).toBeGreaterThan(0);
       } finally { await rm(dir, { recursive: true, force: true }); }
       const none = await cli("--json", "api", "search", "no_such_operation_12345");
       expect(JSON.parse(none.stdout).data).toEqual([]);
@@ -1778,7 +1767,7 @@ describe("saved API plans", () => {
       expect(process.exitCode).toBe(0);
       expect(output.stdout).toBe("");
       const saved = await readFile(file, "utf8");
-      const plan = JSON.parse(saved);
+      const plan = JSON.parse(saved).data;
       expect(plan.executed).toBe(false);
       expect(plan.method).toBe("POST");
       expect(plan.body.prompt).toBe("hello");
@@ -1812,7 +1801,7 @@ describe("saved API plans", () => {
         outFile:output, configFile:Config.empty(join(dir,"config.json")), store:fileStore(join(dir,"credentials.json")), environment:{},
       });
       expect(await readFile(target, "utf8")).toBe("keep me");
-      expect(JSON.parse(await readFile(output, "utf8"))).toEqual({saved:true});
+      expect(JSON.parse(await readFile(output, "utf8")).data).toEqual({saved:true});
       expect((await stat(output)).mode & 0o777).toBe(0o600);
     } finally { await rm(dir, {recursive:true, force:true}); }
   });
@@ -1901,3 +1890,136 @@ test("explicit all=false fetches one page even when more pages exist", () => scr
     else process.env.LANGFUSE_SECRET_KEY = originalSecret;
   }
 }));
+
+test("skill show prints the bundled Markdown offline with either spelling", async () => {
+  const expected = await readFile(new URL("../plugins/langfuse-cli/skills/langfuse/SKILL.md", import.meta.url), "utf8");
+  for (const spelling of ["skill", "skills"]) {
+    const result = await captureOutput(() => run(["node", "langfuse-cli", "--profile", "absent", spelling, "show"]));
+    expect(result).toEqual({ stdout: expected, stderr: "" });
+  }
+});
+
+test("common management commands work with an isolated profile and no network", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "langfuse-management-"));
+  try {
+    const file = join(dir, "config.json");
+    const config = Config.empty(file);
+    config.addProfile("local", "https://example.com", "pk-test");
+    await config.save();
+    const call = (...args: string[]) => captureOutput(() => run(["node", "langfuse-cli", "--config-file", file, "--output", "json", ...args]));
+    for (const args of [["config", "use", "local"], ["config", "set", "default-profile", "local"]]) {
+      expect(JSON.parse((await call(...args)).stdout).data.profile).toBe("local");
+    }
+    expect(JSON.parse((await call("--profile", "local", "auth", "status")).stdout).data.verified).toBe(false);
+    expect(JSON.parse((await call("version")).stdout).data.version).toBe((await call("-V")).stdout.trim());
+    expect((await call("help", "skill")).stdout).toContain("skill show");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("unknown explicit profiles cannot use the environment host or credentials", () => scratchCli(async cli => {
+  const keys = ["LANGFUSE_HOST", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"] as const;
+  const previous = keys.map(key => process.env[key]);
+  const fetch = globalThis.fetch;
+  let calls = 0;
+  try {
+    process.env.LANGFUSE_HOST = "https://environment.example";
+    process.env.LANGFUSE_PUBLIC_KEY = "pk-fixture";
+    process.env.LANGFUSE_SECRET_KEY = "secret-fixture";
+    globalThis.fetch = (async () => { calls++; throw new Error("Unexpected request"); }) as typeof fetch;
+    const missing = await cli("--profile", "absent", "api", "prompts", "list");
+    expect(process.exitCode).toBe(3);
+    expect(missing.stdout).toBe("");
+    expect(JSON.parse(missing.stderr).error.code).toBe("config");
+    expect(missing.stderr).not.toContain("secret-fixture");
+    const diagnosed = await cli("--profile", "absent", "doctor", "--no-update-check");
+    expect(process.exitCode).toBe(3);
+    expect(JSON.parse(diagnosed.stdout).data.healthy).toBe(false);
+    expect(calls).toBe(0);
+  } finally {
+    globalThis.fetch = fetch;
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    });
+  }
+}));
+
+test("completion callbacks read explicit configuration and recover from broken JSON", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "langfuse-completion-config-"));
+  try {
+    const path = join(directory, "alternate.json");
+    const callback = (...args: string[]) => captureOutput(() => run(["node", "langfuse-cli", "__complete", "--config-file", path, ...args]));
+    await writeFile(path, JSON.stringify({language: "zh", profiles: {sample: {host: "https://example.com", publicKey: "pk"}}}));
+    expect((await callback("profile")).stdout).toContain("list\t列出已保存的 profile\t");
+    expect((await callback("profile", "use")).stdout).toContain("sample\thttps://example.com\t");
+    await writeFile(path, "{");
+    expect((await callback("profile")).stdout).toContain("list\tList saved profiles\t");
+    expect(await readFile(path, "utf8")).toBe("{");
+  } finally {
+    await rm(directory, {recursive: true, force: true});
+  }
+});
+
+test.skipIf(process.platform !== "darwin")("persists backend selection and isolates keychain accounts for sibling configurations", async () => {
+  const root = await mkdtemp(join(tmpdir(), "langfuse-mock-keychain-"));
+  try {
+    const vault = join(root, "mock-vault.json");
+    const fixture = join(root, "security");
+    const node = Bun.which("node")!;
+    await writeFile(fixture, `#!${node}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const path = process.env.MOCK_VAULT;
+const data = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path, 'utf8')) : {};
+const name = args[args.indexOf('-a') + 1];
+if (args[0] === 'find-generic-password') {
+  if (!Object.hasOwn(data, name)) process.exit(44);
+  process.stdout.write(data[name] + '\\n');
+} else {
+  if (args[0] === 'add-generic-password') data[name] = fs.readFileSync(0, 'utf8').split('\\n')[0];
+  else if (args[0] === 'delete-generic-password') delete data[name];
+  else process.exit(1);
+  fs.writeFileSync(path, JSON.stringify(data));
+}
+`, {mode: 0o700});
+    const env = {...process.env, HOME: root, PATH: root + ":" + process.env.PATH, MOCK_VAULT: vault};
+    delete env.LANGFUSE_CREDENTIAL_STORE;
+    const runCli = (config: string, args: string[], input = "", initialFile = false) => {
+      const result = Bun.spawnSync([node, resolve(import.meta.dirname, "../bin/langfuse-cli.mjs"), "--config-file", join(root, config), ...args], {
+        stdin: Buffer.from(input), env: initialFile ? {...env, LANGFUSE_CREDENTIAL_STORE: "file"} : env,
+      });
+      expect(result.stderr.toString()).toBe("");
+      expect(result.exitCode).toBe(0);
+      return JSON.parse(result.stdout.toString()).data;
+    };
+    for (const name of ["one.json", "two.json"]) {
+      runCli(name, ["profile", "add", "shared", "--host", "https://example.invalid", "--public-key", "pk"]);
+      runCli(name, ["auth", "login", "--profile", "shared", "--secret-key-stdin", "--no-verify"], "fixture-" + name, true);
+      expect(runCli(name, ["config", "set", "credential-store", "keychain"], "", true)).toMatchObject({credentialStore: "keychain", migrated: 0});
+      expect(runCli(name, ["config", "show"]).credentialStore).toBe("keychain");
+      expect(runCli(name, ["profile", "show", "shared"])).toMatchObject({hasSecret: true, store: "file"});
+      expect(runCli(name, ["config", "set", "credential-store", "keychain", "--migrate"])).toMatchObject({credentialStore: "keychain", migrated: 1});
+      expect(runCli(name, ["config", "set", "credential-store", "keychain", "--migrate"]).migrated).toBe(0);
+      expect(JSON.parse(await readFile(join(root, name + ".credentials.json"), "utf8"))).toEqual({});
+    }
+    expect(Object.values(JSON.parse(await readFile(vault, "utf8"))).sort()).toEqual(["fixture-one.json", "fixture-two.json"]);
+    // Rotate into an environment-selected backend, then back into the saved default.
+    const login = ["auth", "login", "--profile", "shared", "--secret-key-stdin", "--no-verify"];
+    const old = runCli("one.json", ["profile", "show", "shared"], "", true);
+    expect(old).toMatchObject({hasSecret: true, store: "macos-keychain"});
+    expect(runCli("one.json", login, "rotated-to-file", true).store).toBe("file");
+    expect(Object.values(JSON.parse(await readFile(vault, "utf8")))).toEqual(["fixture-two.json"]);
+    const file = join(root, "one.json.credentials.json");
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({shared: "rotated-to-file"});
+    expect(runCli("one.json", ["profile", "show", "shared"]).store).toBe("file");
+    expect(runCli("one.json", login, "rotated-to-keychain").store).toBe("macos-keychain");
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({});
+    expect(Object.values(JSON.parse(await readFile(vault, "utf8"))).sort()).toEqual(["fixture-two.json", "rotated-to-keychain"]);
+    runCli("one.json", ["profile", "remove", "shared"]);
+    expect(Object.values(JSON.parse(await readFile(vault, "utf8")))).toEqual(["fixture-two.json"]);
+    const denied = Bun.spawnSync([node, resolve(import.meta.dirname, "../bin/langfuse-cli.mjs"), "--config-file", join(root, "two.json"),
+      "config", "set", "credential-store", "file", "--migrate"], {stdin: "ignore", env});
+    expect(denied.exitCode).toBe(3);
+    expect(runCli("two.json", ["config", "show"]).credentialStore).toBe("keychain");
+  } finally { await rm(root, {recursive: true, force: true}); }
+}, 60_000);

@@ -8,10 +8,13 @@
 //
 // Only the secret key is stored here. The public key and host live in the
 // config file, where they stay reviewable.
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, rm } from "node:fs/promises";
+import { join } from "node:path";
 
+import { atomicWrite } from "./files";
 import { CliError, EXIT_CONFIG } from "./errors";
 
 export const CREDENTIAL_SERVICE = "langfuse-cli";
@@ -23,9 +26,33 @@ export interface CredentialStore {
   readonly description: string;
   /** True when secrets are protected by the operating system rather than a file. */
   readonly systemBacked: boolean;
+  forProfile?(name: string): Promise<CredentialStore>;
   get(account: string): Promise<string | null>;
   set(account: string, secret: string): Promise<void>;
   delete(account: string): Promise<void>;
+}
+
+export type StoreKind = "keychain" | "file";
+
+export function storeKind(store: CredentialStore): StoreKind {
+  return store.systemBacked ? "keychain" : "file";
+}
+
+export function parseStoreKind(value: unknown): StoreKind {
+  if (value === "keychain" || value === "file") return value;
+  throw new CliError("Expected credential-store keychain or file", 2);
+}
+
+/** Non-default config files never share keychain entries, even for matching profile names. */
+function scopedKeychain(store: CredentialStore, configPath?: string): CredentialStore {
+  if (!configPath) return store;
+  const scope = createHash("sha256").update(configPath).digest("hex");
+  const key = (name: string) => `config:${scope}:${name}`;
+  return {...store, get: name => store.get(key(name)), set: (name, value) => store.set(key(name), value), delete: name => store.delete(key(name))};
+}
+
+export async function forProfile(store: CredentialStore, name: string): Promise<CredentialStore> {
+  return store.forProfile?.(name) ?? store;
 }
 
 interface CommandResult {
@@ -91,7 +118,8 @@ const macosKeychain: CredentialStore = {
       CREDENTIAL_SERVICE,
       "-w",
     ]);
-    if (result.code !== 0) return null;
+    if (result.code === 44) return null;
+    if (result.code !== 0) throw new CliError("Cannot read the macOS keychain", EXIT_CONFIG);
     const secret = result.stdout.replace(/\n$/, "");
     return secret.length > 0 ? secret : null;
   },
@@ -153,7 +181,8 @@ const libsecret: CredentialStore = {
       "account",
       account,
     ]);
-    if (result.code !== 0) return null;
+    if (result.code === 1 && !result.stderr.trim()) return null;
+    if (result.code !== 0) throw new CliError("Cannot read the secret service", EXIT_CONFIG);
     const secret = result.stdout.replace(/\n$/, "");
     return secret.length > 0 ? secret : null;
   },
@@ -181,13 +210,14 @@ const libsecret: CredentialStore = {
   },
 
   async delete(account) {
-    await runCommand("secret-tool", [
+    const result = await runCommand("secret-tool", [
       "clear",
       "service",
       CREDENTIAL_SERVICE,
       "account",
       account,
     ]);
+    if (result.code !== 0) throw new CliError("Cannot clear the secret service entry", EXIT_CONFIG);
   },
 };
 
@@ -219,7 +249,8 @@ const windowsDpapi: CredentialStore = {
         `$secure = Get-Content -LiteralPath $env:LF_VAULT | ConvertTo-SecureString; ` +
         `[Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))`,
     ]);
-    if (result.code !== 0) return null;
+    if (result.code === 44) return null;
+    if (result.code !== 0) throw new CliError("Cannot read the Windows credential vault", EXIT_CONFIG);
     const secret = result.stdout.replace(/\r?\n$/, "");
     return secret.length > 0 ? secret : null;
   },
@@ -256,21 +287,32 @@ const windowsDpapi: CredentialStore = {
 export function fileStore(path: string): CredentialStore {
   const read = async (): Promise<Record<string, string>> => {
     try {
-      const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return {};
+      const entry = await lstat(path);
+      if (!entry.isFile()) throw new CliError(`Credential file must be a regular file: ${path}`, EXIT_CONFIG);
+      const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      let parsed: unknown;
+      try {
+        const opened = await file.stat();
+        if (!opened.isFile() || opened.ino !== entry.ino || opened.dev !== entry.dev) {
+          throw new CliError(`Credential file was replaced while opening: ${path}`, EXIT_CONFIG);
+        }
+        if (process.platform !== "win32" && (opened.uid !== process.getuid!() || (opened.mode & 0o077) !== 0)) {
+          throw new CliError(`Credential file must be owned by the current user and private (chmod 600): ${path}`, EXIT_CONFIG);
+        }
+        parsed = JSON.parse(await file.readFile("utf8"));
+      } finally { await file.close(); }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.values(parsed).some(value => typeof value !== "string")) {
+        throw new Error("Invalid credential file");
       }
-      return parsed as Record<string, string>;
-    } catch {
-      return {};
+      return Object.assign(Object.create(null), parsed);
+    } catch (error) {
+      if (error instanceof CliError) throw error;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return Object.create(null);
+      throw new CliError(`Cannot read credential file ${path}; repair it before changing credentials`, EXIT_CONFIG);
     }
   };
-  const write = async (entries: Record<string, string>): Promise<void> => {
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, `${JSON.stringify(entries, null, 2)}\n`, {
-      mode: 0o600,
-    });
-    await chmod(path, 0o600);
+  const write = (entries: Record<string, string>): void => {
+    atomicWrite(path, JSON.stringify(entries, null, 2) + "\n");
   };
   return {
     id: "file",
@@ -330,6 +372,8 @@ export interface CredentialStoreOptions {
   fallbackPath: string;
   /** Force the file backend, for tests and for hosts without a keyring. */
   forceFile?: boolean;
+  requireSystem?: boolean;
+  keychainScope?: string;
 }
 
 export async function resolveCredentialStore(
@@ -337,13 +381,14 @@ export async function resolveCredentialStore(
 ): Promise<CredentialStore> {
   if (options.forceFile) return fileStore(options.fallbackPath);
   if (process.platform === "darwin" && (await commandExists("security"))) {
-    return macosKeychain;
+    return scopedKeychain(macosKeychain, options.keychainScope);
   }
   if (process.platform === "linux" && (await commandExists("secret-tool"))) {
-    return libsecret;
+    return scopedKeychain(libsecret, options.keychainScope);
   }
   if (process.platform === "win32" && (await commandExists("powershell"))) {
-    return windowsStore;
+    return scopedKeychain(windowsStore, options.keychainScope);
   }
+  if (options.requireSystem) throw new CliError("No system credential store is available; install the platform credential tool or explicitly choose LANGFUSE_CREDENTIAL_STORE=file.", EXIT_CONFIG);
   return fileStore(options.fallbackPath);
 }

@@ -13,13 +13,14 @@
 import type { Config } from "../config";
 import { CliError, EXIT_USAGE } from "../errors";
 import { loadApiContract, loadContractCatalog } from "../contracts/loader";
+import { chineseDescription } from "./completion-zh";
 import type { ApiContract, ApiOperation } from "../contracts/types";
 import {
   GLOBAL_BOOLEAN_FLAG_NAMES,
   GLOBAL_VALUE_FLAG_NAMES,
 } from "../flags";
 
-export const COMPLETION_SHELLS = ["zsh", "bash", "fish"] as const;
+export const COMPLETION_SHELLS = ["zsh", "bash", "fish", "powershell", "elvish"] as const;
 export type CompletionShell = (typeof COMPLETION_SHELLS)[number];
 
 /** Candidate groups, so a shell can list commands apart from options. */
@@ -58,35 +59,41 @@ const literal = (value: string, description: string): CompletionItem => ({
 });
 
 const TOP_LEVEL: CompletionItem[] = [
-  command("init", "Guided setup: create or repair a profile"),
-  command("doctor", "Diagnose the active connection"),
+  command("init", "Set up a connection"),
+  command("doctor", "Check connection health"),
   command("api", "Interact with the Langfuse REST API"),
-  command("auth", "login | check | logout"),
-  command("profile", "Manage named connection profiles"),
-  command("config", "Show the config path or its contents"),
-  command("skills", "Inspect or install the bundled agent skill"),
-  command("completion", "Generate a shell completion script"),
+  command("auth", "Manage credentials"),
+  command("profile", "Manage profiles"),
+  command("config", "Manage configuration"),
+  command("help", "Show command help"),
+  command("version", "Show the CLI version"),
+  command("skill", "Manage agent Skills"),
+  command("skills", "Manage agent Skills"),
+  command("completion", "Generate shell completions"),
 ];
 
 const SUBCOMMANDS: Record<string, CompletionItem[]> = {
   auth: [
-    command("login", "Store a secret key for a profile"),
-    command("check", "Verify the active credentials"),
-    command("logout", "Remove a profile's stored secret key"),
+    command("status", "Show the credential source"),
+    command("login", "Save credentials"),
+    command("check", "Verify credentials"),
+    command("logout", "Remove saved credentials"),
   ],
   profile: [
-    command("add", "Create a profile"),
-    command("update", "Change a profile's host or public key"),
-    command("list", "List profiles"),
-    command("show", "Show one profile"),
-    command("use", "Set the default profile"),
-    command("remove", "Delete a profile and its secret"),
+    command("add", "Add a profile"),
+    command("update", "Update a profile"),
+    command("list", "List saved profiles"),
+    command("show", "Show profile details"),
+    command("use", "Select the current profile"),
+    command("remove", "Remove a profile"),
   ],
   config: [
-    command("path", "Print the config file path"),
-    command("show", "Print the config without credentials"),
+    command("use", "Select the current profile"),
+    command("set", "Change a configuration setting"),
+    command("path", "Show the configuration file path"),
+    command("show", "Show configuration"),
   ],
-  skills: [command("install", "Install the bundled skill"), command("status", "Inspect installed Skill files")],
+  skills: [command("show", "Show the bundled Skill"), command("install", "Install or update Skills"), command("status", "Check installed Skill files")],
   completion: COMPLETION_SHELLS.map((shell) =>
     literal(shell, `Generate a ${shell} completion script`),
   ),
@@ -95,12 +102,18 @@ const SUBCOMMANDS: Record<string, CompletionItem[]> = {
 /** Subcommands whose next positional argument is a profile name. */
 const PROFILE_POSITIONAL = new Set(["show", "use", "remove", "update"]);
 
-const GLOBAL_FLAGS: CompletionItem[] = [
-  ...GLOBAL_VALUE_FLAG_NAMES.map((name) => option(`--${name}`, "global option")),
-  ...GLOBAL_BOOLEAN_FLAG_NAMES.map((name) => option(`--${name}`, "global flag")),
-];
+const flagDescriptions: Record<(typeof GLOBAL_VALUE_FLAG_NAMES)[number] | (typeof GLOBAL_BOOLEAN_FLAG_NAMES)[number], string> = {
+  "public-key": "Set the project public key", host: "Select the Langfuse host",
+  profile: "Select a profile", "config-file": "Select the configuration file",
+  env: "Load environment variables from a file", "api-version": "Select a bundled API version",
+  timeout: "Set the request timeout", "timeout-seconds": "Set the timeout in seconds", "out-file": "Save output to a file",
+  output: "Select the output format", json: "Print JSON", raw: "Print only the JSON payload",
+  curl: "Print the corresponding curl command", "dry-run": "Preview without executing", "show-secrets": "Include secrets in curl output",
+};
+const GLOBAL_FLAGS = [...GLOBAL_VALUE_FLAG_NAMES, ...GLOBAL_BOOLEAN_FLAG_NAMES].map(name => option(`--${name}`, flagDescriptions[name]));
+const LOCAL_FLAGS = GLOBAL_FLAGS.filter(item => ["--output", "--json", "--raw", "--out-file", "--config-file", "--profile"].includes(item.value));
 
-function flagValue(words: string[], flag: string): string | undefined {
+export function flagValue(words: string[], flag: string): string | undefined {
   for (let index = 0; index < words.length; index++) {
     if (words[index] === flag) return words[index + 1];
     if (words[index].startsWith(`${flag}=`)) {
@@ -216,6 +229,13 @@ export async function complete(
   words: string[],
   deps: CompletionDeps,
 ): Promise<CompletionItem[]> {
+  const items = await candidates(words, deps);
+  return deps.config.language === "zh"
+    ? items.map(item => ({ ...item, description: chineseDescription(item.description) }))
+    : items;
+}
+
+async function candidates(words: string[], deps: CompletionDeps): Promise<CompletionItem[]> {
   const previous = words[words.length - 1];
 
   // A value-taking global option: complete its value, not a new command.
@@ -233,10 +253,11 @@ export async function complete(
   }
   if (previous === "--output") {
     return [
-      literal("auto", "table on a terminal, JSON otherwise"),
-      literal("table", "human-readable columns"),
-      literal("json", "versioned envelope"),
-      literal("raw", "payload only"),
+      literal("auto", "Choose automatically"),
+      literal("text", "Text"),
+      literal("table", "Table"),
+      literal("json", "JSON envelope"),
+      literal("raw", "JSON payload"),
     ];
   }
   if (previous === "--api-version") {
@@ -244,7 +265,7 @@ export async function complete(
       const catalog = await loadContractCatalog();
       return [
         literal("latest", `alias for ${catalog.latest}`),
-        literal("auto", "detect from the server"),
+        literal("auto", "Choose automatically"),
         ...catalog.versions.map((entry) =>
           literal(entry.version, "bundled snapshot"),
         ),
@@ -253,14 +274,15 @@ export async function complete(
       return [];
     }
   }
-  if (previous === "--host" || previous === "--config-file" || previous === "--out-file" || previous === "--env" || previous === "--timeout" || previous === "--public-key" || previous === "--max-items") {
+  if (previous === "--host" || previous === "--config-file" || previous === "--out-file" || previous === "--env" || previous === "--timeout" || previous === "--timeout-seconds" || previous === "--public-key" || previous === "--max-items") {
     return [];
   }
 
   const parts = positionals(words);
-  const [head, second, third] = parts;
+  const [first, second, third] = parts;
+  const head = first === "skill" ? "skills" : first;
 
-  if (!head) return [...TOP_LEVEL, ...GLOBAL_FLAGS];
+  if (!head) return [...TOP_LEVEL, ...GLOBAL_FLAGS, option("--help", "Show command help"), option("--version", "Show the CLI version")];
 
   if (head === "api") {
     const contract = await contractFor(words);
@@ -295,32 +317,43 @@ export async function complete(
         candidate.command.resource === second &&
         candidate.command.action === third,
     );
-    return operation ? operationFlagItems(operation) : [];
+    if (!operation) return [];
+    const flags = operationFlagItems(operation);
+    return [...flags, ...GLOBAL_FLAGS.filter(flag => !flags.some(item => item.value === flag.value))];
   }
 
   const subcommands = SUBCOMMANDS[head];
   if (subcommands) {
     if (!second) return subcommands;
     // `profile show|use|remove|update <name>` takes a profile name.
+    if (head === "config" && second === "set" && !third) return [literal("default-profile", "Default profile"), literal("language", "Completion language"), literal("credential-store", "Credential store")];
+    if (head === "config" && second === "set" && third === "credential-store") {
+      if (parts.length === 3) return [literal("keychain", "System keychain"), literal("file", "Private local file")];
+      return [option("--migrate", "Migrate stored credentials"), ...LOCAL_FLAGS];
+    }
+    if (head === "config" && second === "set" && third === "language" && parts.length === 3) return [literal("en", "English"), literal("zh", "Chinese")];
+    if (head === "config" && ((second === "use" && !third) || (second === "set" && third === "default-profile" && parts.length === 3))) {
+      return deps.config.names().map(name => literal(name, "Saved profile"));
+    }
     if (head === "profile" && !third && PROFILE_POSITIONAL.has(second)) {
       return deps.config
         .names()
         .map((name) => literal(name, deps.config.profile(name)?.host ?? ""));
     }
     if (head === "skills" && (second === "install" || second === "status")) {
-      return [option("--target", "all | codex | claude")];
+      return [option("--target", "Select an agent"), ...LOCAL_FLAGS];
     }
     if (head === "auth" && second === "login") {
       return [
         option("--secret-key-stdin", "read the secret from stdin"),
-        option("--no-verify", "store without verifying"),
-        option("--public-key", "set the profile's public key"),
+        option("--no-verify", "Skip connection verification"),
+        option("--public-key", "set the profile's public key"), ...LOCAL_FLAGS,
       ];
     }
-    return [];
+    return subcommands.some(item => item.value === second) && head !== "completion" ? LOCAL_FLAGS : [];
   }
 
-  if (head === "doctor") return [...GLOBAL_FLAGS, option("--no-update-check", "Skip the release update lookup")];
+  if (head === "doctor") return [...GLOBAL_FLAGS, option("--no-update-check", "Skip the update check")];
   if (head === "init") return GLOBAL_FLAGS;
   return [];
 }
@@ -344,6 +377,8 @@ export function renderCompletions(items: CompletionItem[]): string {
 export function renderCompletionScript(shell: CompletionShell): string {
   if (shell === "zsh") return ZSH_SCRIPT;
   if (shell === "bash") return BASH_SCRIPT;
+  if (shell === "powershell") return POWERSHELL_SCRIPT;
+  if (shell === "elvish") return ELVISH_SCRIPT;
   return FISH_SCRIPT;
 }
 
@@ -362,11 +397,24 @@ const ZSH_SCRIPT = `#compdef langfuse-cli
 #
 # Candidates arrive as "value<TAB>description<TAB>group" and are offered as
 # separate blocks, so subcommands are not listed alphabetically among options.
+zstyle ':completion:*:*:langfuse-cli:*' list-grouped no
+zstyle ':completion:*:*:langfuse-cli:*' verbose yes
+zstyle ':completion:*:*:langfuse-cli:*' file-list all
+
 _langfuse-cli() {
   local -a subcommands options literals
   local line value description group output
 
-  output="$(command langfuse-cli __complete "\${(@)words[2,CURRENT-1]}" 2>/dev/null)" || return 1
+  local -a prior
+  prior=("\${(@)words[2,CURRENT-1]}")
+  if [[ "$PREFIX" == --*=* ]]; then
+    prior+=("\${PREFIX%%=*}")
+    compset -P '*='
+  fi
+  case "$prior[-1]" in
+    --out-file|--config-file|--body-file|--env) _files; return ;;
+  esac
+  output="$(command langfuse-cli __complete "\${prior[@]}" 2>/dev/null)" || return 1
 
   for line in \${(f)output}; do
     [[ "$line" == ':'* ]] && continue
@@ -384,13 +432,17 @@ _langfuse-cli() {
   done
 
   local ret=1
-  (( \${#subcommands} )) && { _describe -t commands 'command' subcommands && ret=0 }
-  (( \${#literals} ))    && { _describe -t values 'value' literals && ret=0 }
-  (( \${#options} ))     && { _describe -t options 'option' options && ret=0 }
+  (( \${#subcommands} )) && { _describe -t commands 'command' subcommands -l && ret=0 }
+  (( \${#literals} ))    && { _describe -t values 'value' literals -l && ret=0 }
+  (( \${#options} ))     && { _describe -t options 'option' options -l && ret=0 }
   return ret
 }
 
-compdef _langfuse-cli langfuse-cli
+if [[ "$funcstack[1]" == _langfuse-cli ]]; then
+  _langfuse-cli "$@"
+else
+  compdef _langfuse-cli langfuse-cli
+fi
 `;
 
 const BASH_SCRIPT = `# bash completion for langfuse-cli.
@@ -401,20 +453,19 @@ const BASH_SCRIPT = `# bash completion for langfuse-cli.
 #   #     echo 'source ~/.langfuse-cli-completion.bash' >> ~/.bashrc
 _langfuse-cli() {
   local output line current
-  local -a values=()
+  COMPREPLY=()
 
   current="\${COMP_WORDS[COMP_CWORD]}"
   output="$(langfuse-cli __complete "\${COMP_WORDS[@]:1:COMP_CWORD-1}" 2>/dev/null)" || return
 
   while IFS= read -r line; do
     [[ "$line" == ':'* ]] && continue
-    values+=("\${line%%$'\\t'*}")
+    line="\${line%%$'\\t'*}"
+    if [[ -n "$line" && "$line" == "$current"* ]]; then COMPREPLY+=("$line"); fi
   done <<< "$output"
-
-  mapfile -t COMPREPLY < <(compgen -W "\${values[*]}" -- "$current")
 }
 
-complete -F _langfuse_cli langfuse-cli
+complete -F _langfuse-cli langfuse-cli
 `;
 
 const FISH_SCRIPT = `# fish completion for langfuse-cli.
@@ -430,4 +481,34 @@ function __langfuse_cli_complete
 end
 
 complete -c langfuse-cli -f -a '(__langfuse_cli_complete)'
+`;
+
+const POWERSHELL_SCRIPT = `# Load in PowerShell 7.3+.
+Register-ArgumentCompleter -Native -CommandName 'langfuse-cli' -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+    $prior = @(foreach ($element in $commandAst.CommandElements | Select-Object -Skip 1) {
+        if ($element.Extent.EndOffset -ge $cursorPosition) { break }
+        if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $element.Value }
+        else { $element.Extent.Text }
+    })
+    & langfuse-cli __complete @prior | ForEach-Object {
+        if ($_.StartsWith(':')) { return }
+        $candidate = ($_ -split [char]9)[0]
+        if ($candidate -and $candidate.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase)) {
+            [System.Management.Automation.CompletionResult]::new($candidate, $candidate, 'ParameterValue', $candidate)
+        }
+    }
+}
+`;
+
+const ELVISH_SCRIPT = `use str
+set edit:completion:arg-completer[langfuse-cli] = {|@words|
+    var prior = $words[1..-1]
+    langfuse-cli __complete $@prior | each {|line|
+        if (not (str:has-prefix $line ':')) {
+            var fields = [(str:split "\\t" $line)]
+            if (str:has-prefix $fields[0] $words[-1]) { put $fields[0] }
+        }
+    }
+}
 `;

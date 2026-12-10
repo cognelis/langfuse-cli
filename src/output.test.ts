@@ -28,11 +28,10 @@ describe("success envelope", () => {
 });
 
 describe("error envelope", () => {
-  test("reports the exit code alongside the message", () => {
-    expect(errorEnvelope("api.projects.list", 3, "no credentials")).toEqual({
+  test("reports a stable error code alongside the message", () => {
+    expect(errorEnvelope(3, "no credentials")).toEqual({
       schemaVersion: "1",
-      command: "api.projects.list",
-      error: { code: 3, message: "no credentials" },
+      error: { code: "config", message: "no credentials" },
     });
   });
 });
@@ -63,9 +62,9 @@ describe("rendering", () => {
     );
   });
 
-  test("a null body renders as nothing rather than the string null", () => {
+  test("a null body stays valid JSON in raw mode", () => {
     expect(renderSuccess("default", "api.things.delete", null)).toBe("");
-    expect(renderSuccess("raw", "api.things.delete", null)).toBe("");
+    expect(renderSuccess("raw", "api.things.delete", null)).toBe("null\n");
   });
 
   test("a string body is passed through with exactly one trailing newline", () => {

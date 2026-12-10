@@ -27,6 +27,21 @@ langfuse-cli doctor --json
 langfuse-cli api prompts list --limit 5
 ```
 
+## Everyday CLI commands
+
+| Task | Commands |
+|---|---|
+| Get help or the version | `help`, `help profile`, `version`, `--version` |
+| Set up and diagnose | `init`, `doctor` |
+| Manage a profile | `profile add/update/list/show/use/remove` |
+| Check authentication | `auth status` inspects local settings. `auth check` verifies identity with the service. Use `auth login/logout` to manage the saved credential. |
+| Inspect configuration | `config path`, `config show`, `config use NAME`, `config set` (settings vary by CLI) |
+| Read or maintain the Agent Skill | `skill show` prints bundled Markdown. `skill status/install --target codex\|claude\|all` inspects or refreshes installed copies. The plural `skills` works too. |
+
+Prefix each command with `langfuse-cli`. For example, `langfuse-cli skill show` works before login. Use `langfuse-cli profile list --output json` in a script and `langfuse-cli completion zsh` for shell completion.
+
+Use `langfuse-cli config set default-profile NAME` to select a saved profile.
+
 ### Scripting quick reference
 
 | Command | Result to read |
@@ -88,7 +103,7 @@ bundles its runtime) and starts in about 10 ms once the page cache is warm.
 
 ## Authenticate
 
-For a workstation, start the guided setup. It creates or repairs a profile, masks the secret key while typing, verifies the connection before saving, stores the key in the operating-system credential store, activates the profile, and offers to install the bundled Skill.
+For a workstation, start the guided setup. It creates or repairs a profile, masks the secret key while typing, verifies the connection before saving, stores the key in the operating-system credential store, activates the profile, and offers Skill installation for Codex, Claude, both, or neither. A failed verification can be retried with the same settings or edited before saving.
 
 ```sh
 langfuse-cli init
@@ -106,6 +121,8 @@ export LANGFUSE_SECRET_KEY="...from a secret store..."
 langfuse-cli doctor --json
 ```
 
+New profile names start with a letter or digit and accept up to 64 ASCII letters, digits, periods, underscores or hyphens. Adding a profile leaves the current selection alone. Removing the active profile clears the selection. Use `profile use NAME` to choose an environment explicitly. Previously saved names remain usable.
+
 For scripts that intentionally persist a profile, profiles store only the host and the public key. The secret key is verified before it is stored in the keyring.
 
 ```sh
@@ -115,7 +132,7 @@ printf '%s' "$LANGFUSE_SECRET_KEY" | langfuse-cli auth login --secret-key-stdin
 langfuse-cli doctor --json
 ```
 
-Running `langfuse-cli auth login` without `--secret-key-stdin` opens a masked prompt. Use `--no-verify` only for an intentional offline setup; the result records a warning. **There is intentionally no `--secret-key` flag**, so the secret never enters shell history or process listings. `config show` and `profile show` report only whether a key exists, never its value.
+Running `langfuse-cli auth login` without `--secret-key-stdin` opens a masked prompt. Use `--no-verify` only for an intentional offline setup; the result records a warning. **There is intentionally no `--secret-key` flag**, so the secret never enters shell history or process listings. `config show` and `profile list` read only public settings. `profile show` also checks whether a secret exists.
 
 Keep test and production instances in separate profiles. Select one for a single command with `--profile`, or change the default with `profile use`:
 
@@ -146,7 +163,11 @@ Changing an instance address with `profile update <name> --host <url>` clears th
 | Windows | DPAPI, per-user encryption | `powershell` |
 | fallback | `credentials.json`, mode 0600 | — |
 
-Every backend receives the secret on **stdin**; it is never passed as an argument, so it stays out of the process list. The fallback is only chosen when no system store is reachable, and every command that relies on it prints a warning. Force it with `LANGFUSE_CREDENTIAL_STORE=file`.
+Set the default for new credentials with `langfuse-cli config set credential-store keychain` or `langfuse-cli config set credential-store file`. File storage uses private 0600 plaintext files and requires interactive confirmation when selected. Existing profiles continue reading their saved backend until `auth login` or `init` replaces the key. A replacement is saved to the effective default (including an environment override), and the old entry is cleared after commit. Add `--migrate` to copy and verify credentials across all profiles, switch their references together and remove the old entries. The receipt includes `credentialStore` and the number `migrated`. Inspect the preference with `config show`.
+
+`LANGFUSE_CREDENTIAL_STORE=system` (or `keychain`) and `LANGFUSE_CREDENTIAL_STORE=file` still override the default backend for new credentials in the current process. With no explicit preference the CLI detects the system store and falls back to the private file when the platform tool is unavailable. Profile references continue to select the store containing each saved key.
+
+The default config retains its original keychain accounts. Other config paths use distinct accounts. A file named `config.json` uses its directory's `credentials.json`; other filenames use `<filename>.credentials.json`. If an older custom config used an unscoped keychain entry or a shared legacy credential file, run `langfuse-cli --config-file PATH auth login --profile NAME` once for each affected profile when upgrading to 4.0.0. The old credentials stay in place.
 
 ## Diagnose a connection
 
@@ -231,7 +252,7 @@ auth login|check|logout
 profile add|update|list|show|use|remove
 config path|show
 skills install [--target all|codex|claude]
-completion zsh|bash|fish
+completion zsh|bash|fish|powershell|elvish
 ```
 
 ## Output contract
@@ -268,13 +289,13 @@ pass a flag:
 
 ```console
 $ langfuse-cli profile list
-current  name  host                                key
--------  ----  ----------------------------------  ------
-         prod  https://langfuse.example.com        stored
-*        test  https://langfuse-test.example.com   stored
+current  name  host                                public key
+-------  ----  ----------------------------------  ------------
+         prod  https://langfuse.example.com        pk-lf-prod
+*        test  https://langfuse-test.example.com   pk-lf-test
 Profile: test
 
-$ langfuse-cli profile list | jq -r '.data[].name'
+$ langfuse-cli profile list | jq -r '.data.profiles[].name'
 prod
 test
 ```
@@ -283,7 +304,9 @@ Table output matches signoz-cli: a header over a dashed rule, columns sized to
 their widest cell, `key: value` blocks with aligned colons, and the trailing
 `Profile:` line on stderr so stdout stays clean even when a table is piped.
 
-Diagnostics and warnings go to stderr; stdout stays clean for pipelines. The single exception is `doctor`, whose report *is* the result and so is written to stdout even when it exits nonzero. On success, `--out-file <path>` atomically exports the selected output and leaves stdout empty.
+Diagnostics and warnings go to stderr; stdout stays clean for pipelines. The single exception is `doctor`, whose report *is* the result and so is written to stdout even when it exits nonzero. On success, `--out-file <path>` atomically exports the selected output and leaves stdout empty. The default file format is the JSON envelope. Use `--raw` for the bare payload and `--output text` for a table. Completion scripts and Skill Markdown stay plain text. JSON errors on stderr include `schemaVersion` and `error.code/message`.
+
+Use `--timeout-seconds 30` for a 30-second request timeout. Existing `--timeout 30000` continues to use milliseconds.
 
 ## Exit codes
 
@@ -362,16 +385,25 @@ The Claude Code manifest is `plugins/langfuse-cli/.claude-plugin/plugin.json`; t
 
 ## Shell completion
 
+To keep zsh completion across sessions, save the generated function in a user-owned directory:
+
+```zsh
+mkdir -p ~/.zsh/completions && langfuse-cli completion zsh --out-file ~/.zsh/completions/_langfuse-cli
+```
+
+If this directory is new to your `fpath`, add this line to `${ZDOTDIR:-$HOME}/.zshrc` before the existing `compinit` call or the framework that runs it:
+
+```zsh
+fpath=(~/.zsh/completions $fpath)
+```
+
+If your startup file does not initialize completion yet, add `autoload -Uz compinit && compinit` immediately after that line. Open a new zsh, type `langfuse-cli profile li` and press Tab to complete `list`. If a cached setup misses the new function, run `autoload -Uz compinit && compinit` once in that shell. Regenerate the file after upgrading the CLI.
+
+For the current zsh session only, run `autoload -Uz compinit && compinit`, then `source <(langfuse-cli completion zsh)`. The CLI also generates completion for bash, fish, powershell and elvish.
+
+Completion descriptions default to English. Choose English or Chinese during `langfuse-cli init`, or run `langfuse-cli config set language zh` later. Use `en` to switch back and `langfuse-cli config show` to see the setting. The language applies to all profiles in this CLI.
+
 ```sh
-# zsh — any directory on $fpath
-langfuse-cli completion zsh > ~/.zsh/completions/_langfuse-cli
-exec zsh
-
-# If that directory is new, put it on $fpath before compinit runs:
-#   fpath=(~/.zsh/completions $fpath)
-# oh-my-zsh users can instead use ~/.oh-my-zsh/completions, which is
-# already on $fpath.
-
 # bash
 langfuse-cli completion bash > /usr/local/etc/bash_completion.d/langfuse-cli
 
@@ -415,7 +447,7 @@ This is a fork of [`langfuse/langfuse-cli`](https://github.com/langfuse/langfuse
 - Use `--out-file <path>` to write the response to a file.
 - `--json` now emits the versioned envelope rather than `{status, headers, body}`.
 - `get-skill` became `skills install`.
-- `completion zsh|bash|fish` was added, backed by a `__complete` callback.
+- `completion zsh|bash|fish|powershell|elvish` was added, backed by a `__complete` callback.
 - `bun run compile` produces a standalone executable with the contracts embedded.
 - `--output` selects the format (`auto|table|json|raw`) instead of naming a file,
   and human-readable output is rendered as tables aligned with signoz-cli.
@@ -498,7 +530,7 @@ an empty array with exit 0. Follow with `api help <resource> <action>` and a dry
 
 Search ignores connection configuration, profiles and credentials. Select the
 snapshot with `--api-version` or `LANGFUSE_API_VERSION` (default `latest`);
-`auto` is refused because it would contact a server. `--curl`, `--out-file`, and
+`auto` is refused because it would contact a server. `--out-file` can export search results. `--curl` and
 `--dry-run` do not apply. Discovery is not proof that the target server supports
 an endpoint; check its version and permissions before execution.
 
@@ -525,20 +557,19 @@ constructing a dry-run instead of loading the whole API inventory.
 langfuse-cli --api-version 4.16.0 --dry-run --out-file plan.json api prompts create --type text --name draft --prompt 'Hello'
 ```
 
-The file contains the plan object (`executed`, URL, headers, body, API version),
-without the response envelope. Stdout is empty. Validation completes before the
+The file contains the plan object (`executed`, URL, headers, body, API version)
+under `data`. Add `--raw` to export that object directly. Stdout is empty. Validation completes before the
 file is replaced, so invalid input does not overwrite an earlier plan. Both plans
 and ordinary `--out-file` responses are written to a private sibling temporary
-directory and renamed into place; Unix file mode is 0600. Existing parent
-directories are required. Symlinks are replaced rather than followed: pass the
+directory and renamed into place; Unix file mode is 0600. Missing parent
+directories are created. Symlinks are replaced rather than followed: pass the
 actual target path if that is what should be updated.
 
 A plan is a review artifact, not an API request body or a replay command. Keep
 original body files separate. For authorized execution, reuse the original
 inputs/version and remove `--dry-run`; omit or change `--out-file` so the response
 does not overwrite the reviewed plan. Input values can be sensitive even though
-stored/environment authentication is omitted. Failed HTTP response bodies are
-still saved by ordinary execution; check its exit code before using an artifact.
+stored/environment authentication is omitted. Failed HTTP responses leave an existing output file intact.
 
 ### Select one complete request body
 
@@ -574,6 +605,8 @@ A successful single-page result is not proof that the complete result was read.
 Migration: scripts passing `--all=false` now get the requested single-page behavior.
 
 ## Offline preview and file output
+
+Select a bundled API version for offline previews. Add --all only when executing a paginated operation.
 
 Preview the request offline.
 

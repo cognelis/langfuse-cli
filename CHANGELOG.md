@@ -10,6 +10,50 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-11-30
+
+### Breaking change and migration
+
+- Each custom configuration now owns its credential namespace. If a custom config used an unscoped keychain account or a nonstandard config filename shared the old `credentials.json`, reauthenticate once for each affected profile with `langfuse-cli --config-file PATH auth login --profile NAME`. Verify the result with `langfuse-cli --config-file PATH auth check --profile NAME`. The old entries stay in place. The default config continues to use its existing keychain accounts and credential file.
+
+### Added
+
+- `config set credential-store keychain|file [--migrate]` persists the default for new credentials. Existing profile references keep working. Reauthentication and guided setup write replacement keys to the effective default and clear the previous copy after commit. Migration copies and verifies all selected entries before switching configuration and cleaning the source. Moving to plaintext storage requires interactive confirmation. The file backend checks for a regular file owned by the current user with no group or other access on POSIX.
+- Common command, flag and value completions use consistent English and Chinese descriptions. Skill status and installation detect unsafe managed directories, symlinks and non-regular files for both agents.
+
+## [3.0.0] - 2026-11-30
+
+### Changed
+
+- All successful exports create missing parent directories, replace files atomically and leave stdout empty. JSON files now contain the same versioned envelope as piped output. Pass `--raw` to retain the previous bare API or preview file format. Skills and completion scripts stay plain text.
+- Migrate profile-list consumers from `.data[]` to `.data.profiles[]`; read the selection from `.data.current`. After adding the first profile or removing the current one, select a profile explicitly. Previously saved profile names and selections remain readable. Profile add/update/show/remove expose `name`, removal confirms `removed: true`, and both use commands return `current`.
+- JSON errors include `schemaVersion` and `error.code/message` on stderr. Duplicate options, excess arguments and empty option values are rejected, except explicit clears on profile updates. The `--timeout-seconds` option takes seconds; the legacy `--timeout` still takes milliseconds.
+- Guided setup supports profile selection, verification retry/edit, per-agent Skill installation and rollback of credential changes on a failed configuration write. Listing profiles and inspecting configuration no longer reads secrets.
+
+## [2.10.0] - 2026-11-30
+
+### Added
+
+- Choose English (default) or Chinese completion descriptions during `init`, or change them with `config set language en|zh`.
+
+## [2.9.1] - 2026-11-30
+
+### Fixed
+
+- Show each zsh completion candidate on its own line, including enum values and saved profiles.
+
+## [2.9.0] - 2026-11-30
+
+### Added
+
+- Complete on the first Tab when zsh autoloads the script from fpath. Add PowerShell and Elvish completion using the bundled API contract.
+
+## [2.8.0] - 2026-11-30
+
+### Added
+
+- Print the bundled Skill offline with skill show or skills show. Add help, version, auth status and config use/set management commands. Register the Bash completion function correctly and support Bash 3.2.
+
 ## [2.7.2] - 2026-11-29
 
 ### Changed

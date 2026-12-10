@@ -1,5 +1,5 @@
 ---
-version: 2.7.2
+version: 4.0.0
 name: langfuse
 description: >-
   Interact with Langfuse and access its documentation: tracing, monitoring, creating datasets, running experiments, and evaluating AI applications. Use when needing to (1) query or modify Langfuse data, (2) look up Langfuse documentation, concepts, integration guides, a feature or SDK usage, or (3) do any AI engineering task (AI observability, prompt engineering/management, evaluation and evaluator management, experimentation, dataset management, evaluation-driven CI/CD, feedback collection). Invoke it for tasks in this scope even when Langfuse is not configured or explicitly mentioned.
@@ -23,6 +23,9 @@ allowed-tools:
 
 # Langfuse
 
+Read the bundled instructions offline with `langfuse-cli skill show`. Inspect standalone installations with `langfuse-cli skill status`; use `skill install` when a refresh is intended.
+
+
 ## Choose the next step
 
 - **Local installation or Skill maintenance:** run `langfuse-cli skills status --target codex --output json` (or `--target claude` / `all`). This is offline and read-only; it needs no profile selection, credentials, or doctor preflight.
@@ -34,9 +37,17 @@ allowed-tools:
 
 ## Review one API request locally
 
-For input composition, add `--dry-run` to an API operation and choose a bundled `--api-version` (never `auto`). It validates the local contract and returns `api.plan` with `executed: false`, URL, headers, body, and authentication requirements. It never fetches or reads stored credentials; supplied request values are still printed. Do not combine it with `--all`, `--max-items`, or `--curl`. Use `--out-file plan.json` to atomically save the raw plan object with empty stdout. It is a review artifact, not a request body: do not pass the entire plan to `--body-file`. Keep original input files separate. Select the intended profile and complete doctor before real execution; reuse the original operation inputs/version without `--dry-run` when authorized, and omit/change `--out-file` to keep the reviewed plan intact. A valid local plan is not server validation or permission to mutate data.
+For input composition, add `--dry-run` to an API operation and choose a bundled `--api-version` (never `auto`). It validates the local contract and returns `api.plan` with `executed: false`, URL, headers, body, and authentication requirements. It never fetches or reads stored credentials; supplied request values are still printed. Do not combine it with `--all`, `--max-items`, or `--curl`. Use `--out-file plan.json` to atomically save the plan envelope with empty stdout; add `--raw` to export only the plan object. It is a review artifact, not a request body: do not pass the entire plan to `--body-file`. Keep original input files separate. Select the intended profile and complete doctor before real execution; reuse the original operation inputs/version without `--dry-run` when authorized, and omit/change `--out-file` to keep the reviewed plan intact. A valid local plan is not server validation or permission to mutate data.
 
 Choose one complete body source: a single `--body-json` or `--body-file <path|->`, or the supported field flags. Complete-body options cannot be mixed, repeated or negated; do not rely on last-value-wins when correcting a draft. For complex bodies, edit one file and rerun dry-run. Repeatable array field flags remain valid. These checks precede body file/stdin reads and apply to normal execution as well.
+
+## Profile, output and configuration conventions
+
+Inspect `profile list --json` and read `.data.current` and `.data.profiles[].name` before selecting a target. Use `--profile NAME` for one call and `profile use NAME` for persistent selection. Adding a profile leaves the selection alone. Removing the active profile clears it. `auth status` shows the configured source locally, while `auth check` verifies access. `--timeout-seconds N` takes seconds and legacy `--timeout N` takes milliseconds.
+
+Use `--out-file PATH` to export a complete JSON envelope and `--raw` to export its payload. Files are replaced atomically and errors on stderr have `error.code` and `error.message`. Read `skill show` and `completion zsh` as plain text. Inspect the bundled and installed Skill with `skills status --target codex|claude`. Set completion descriptions with `config set language en|zh` (default `en`).
+
+Select the credential backend with `config set credential-store keychain|file`. Switching the default preserves existing profile references. A successful `auth login` or `init` saves the replacement to the effective default and clears the previous copy. Include `--migrate` to move all saved credentials to the selected backend. File storage requires the operator to confirm in a terminal. Read `credentialStore` and `migrated` in the receipt. After upgrading to 4.0.0, have the operator run `langfuse-cli --config-file PATH auth login --profile NAME` for any custom config that previously shared a keychain entry or credential file. Use `skills status --target codex|claude` to inspect missing or changed references; installation preserves extra files and refuses symlinks, non-regular files and unreadable managed paths.
 
 ## Doctor version checks
 
@@ -305,3 +316,7 @@ When triggered, follow the process in [references/skill-feedback.md](references/
 When reviewing a customized Skill, distinguish its declared version from file alignment. A YAML comment after the version does not change that version. Check the file differences with `langfuse-cli skills status` before an intended refresh.
 
 When reviewing an API command, append `--help` to its operation arguments to see the accepted inputs without reading its body file. Use a fixed bundled API version for offline discovery.
+
+Preview a data request locally with `langfuse-cli --dry-run --api-version 4.16.0 api prompts list`. Add `--out-file PATH` to save the plan or the live result. Select a bundled API version for offline previews. Add --all only when executing a paginated operation.
+
+Completion descriptions default to English. Choose English or Chinese during `langfuse-cli init`, or run `langfuse-cli config set language zh` later. Use `en` to switch back and `langfuse-cli config show` to see the setting. The language applies to all profiles in this CLI.

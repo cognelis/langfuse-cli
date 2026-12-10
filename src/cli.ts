@@ -1,5 +1,5 @@
-import { readFile, writeFile, mkdtemp, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { resolve } from "node:path";
+import { readFile } from "node:fs/promises";
 import { text as streamText } from "node:stream/consumers";
 
 import packageJson from "../package.json";
@@ -12,7 +12,7 @@ import {
   fallbackCredentialPath,
   resolveCredentials,
 } from "./config";
-import { resolveCredentialStore, type CredentialStore } from "./credentials";
+import { resolveCredentialStore, parseStoreKind, type StoreKind, type CredentialStore } from "./credentials";
 import {
   CliError,
   EXIT_CONFIG,
@@ -26,7 +26,7 @@ import {
   GLOBAL_VALUE_FLAG_NAMES,
   REMOVED_FLAGS,
 } from "./flags";
-import { renderSuccess, type Meta, type OutputMode } from "./output";
+import { errorEnvelope, writeOutput, renderSuccess, type Meta, type OutputMode } from "./output";
 import { renderTable } from "./table";
 import {
   loadApiContract,
@@ -46,11 +46,13 @@ import type {
 } from "./contracts/types";
 import type { CommandContext } from "./commands/connection";
 import {
+  authStatus,
   authCheck,
   authLogin,
   authLogout,
   configPath,
   configShow,
+  setLanguage, setCredentialStore,
   doctor,
   profileAdd,
   profileList,
@@ -60,12 +62,13 @@ import {
   profileUse,
 } from "./commands/connection";
 import { init } from "./commands/init";
-import { inspectSkills, installSkills, parseSkillTarget } from "./commands/skills";
+import { bundledMarkdown, inspectSkills, installSkills, parseSkillTarget } from "./commands/skills";
 import {
   complete,
   parseCompletionShell,
   renderCompletionScript,
   renderCompletions,
+  flagValue,
 } from "./commands/completion";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -96,6 +99,7 @@ interface RuntimeConfig {
   configFile: Config;
   configurationError?: string;
   store: CredentialStore;
+  openStore: (kind: StoreKind) => Promise<CredentialStore>;
   environment: { host?: string; publicKey?: string; secretKey?: string };
   hostFlag?: string;
   publicKeyFlag?: string;
@@ -126,12 +130,15 @@ function extractGlobals(args: string[]): ParsedGlobals {
       if (value === undefined || (equals === -1 && value.startsWith("--"))) {
         throw new CliError(`${name} requires a value`);
       }
+      if (Object.hasOwn(values, flagKey(name))) throw new CliError(`${name} was specified more than once`);
+      if (!value.trim() && !(name === "--api-version" && args.includes("update"))) throw new CliError(`${name} requires a non-empty value`);
       values[flagKey(name)] = value;
       if (equals === -1) index++;
       continue;
     }
     if (BOOLEAN_FLAGS.has(name)) {
-      if (name === "--dry-run" && equals !== -1) throw new CliError("--dry-run takes no value");
+      if (equals !== -1) throw new CliError(`${name} takes no value`);
+      if (booleans.has(flagKey(name))) throw new CliError(`${name} was specified more than once`);
       booleans.add(flagKey(name));
       continue;
     }
@@ -170,19 +177,24 @@ function parseEnv(content: string): Record<string, string> {
  */
 function requestedOutputMode(globals: ParsedGlobals): OutputMode | undefined {
   const requested = globals.values.output;
-  if (requested !== undefined) {
-    if (requested === "json") return "json";
-    if (requested === "raw") return "raw";
-    if (requested === "table") return "table";
-    if (requested !== "auto") {
-      throw new CliError(
-        `Unknown --output value: ${requested} (expected auto, table, json or raw)`,
-      );
-    }
+  if (requested && !["auto", "json", "raw", "table", "text"].includes(requested)) {
+    throw new CliError(`Unknown --output value: ${requested} (expected auto, table, text, json or raw)`);
   }
-  if (globals.booleans.has("raw")) return "raw";
-  if (globals.booleans.has("json")) return "json";
+  if (globals.booleans.has("raw") || requested === "raw") return "raw";
+  if (globals.booleans.has("json") || requested === "json") return "json";
+  if (requested === "table" || requested === "text") return "table";
   return undefined;
+}
+
+function timeoutFromFlags(globals: ParsedGlobals): number {
+  if (globals.values.timeout && globals.values["timeout-seconds"]) throw new CliError("Choose --timeout or --timeout-seconds");
+  const timeoutMs = globals.values["timeout-seconds"] === undefined
+    ? Number(globals.values.timeout ?? DEFAULT_TIMEOUT_MS)
+    : Number(globals.values["timeout-seconds"]) * 1000;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2147483647) {
+    throw new CliError("--timeout must be a positive number of milliseconds");
+  }
+  return timeoutMs;
 }
 
 async function runtimeConfig(globals: ParsedGlobals): Promise<RuntimeConfig> {
@@ -198,19 +210,13 @@ async function runtimeConfig(globals: ParsedGlobals): Promise<RuntimeConfig> {
     }
   }
   const env = { ...process.env, ...fileEnv };
-  const timeoutMs = Number(globals.values.timeout ?? DEFAULT_TIMEOUT_MS);
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new CliError("--timeout must be a positive number of milliseconds");
-  }
-  if (globals.booleans.has("json") && globals.booleans.has("raw")) {
-    throw new CliError("--json and --raw are mutually exclusive");
-  }
+  const timeoutMs = timeoutFromFlags(globals);
   const outputFlag = requestedOutputMode(globals);
-  const outputMode = outputFlag ?? (process.stdout.isTTY ? "table" : "json");
+  const outputMode = outputFlag ?? (process.stdout.isTTY && !globals.values["out-file"] ? "table" : "json");
   const configFilePath = globals.values["config-file"] ?? defaultConfigPath();
   const isDoctor = globals.args[0] === "doctor";
   const isConfigPath = globals.args[0] === "config" && globals.args[1] === "path";
-  const isLocalMaintenance = isConfigPath || globals.args[0] === "skills"
+  const isLocalMaintenance = isConfigPath || ["skills", "completion"].includes(globals.args[0])
     || (globals.args[0] === "api" && globals.args[1] === "search");
   let configFile = Config.empty(configFilePath);
   let configurationError: string | undefined;
@@ -218,7 +224,7 @@ async function runtimeConfig(globals: ParsedGlobals): Promise<RuntimeConfig> {
     try {
       configFile = await Config.load(configFilePath);
     } catch (error) {
-      if (!isDoctor) throw error;
+      if (!isDoctor && !globals.booleans.has("dry-run")) throw error;
       configurationError = `Configuration file ${configFilePath} is unreadable or invalid; repair it before connecting`;
     }
   }
@@ -226,11 +232,40 @@ async function runtimeConfig(globals: ParsedGlobals): Promise<RuntimeConfig> {
   // --config-file at a scratch directory isolates credentials as well.
   // LANGFUSE_CREDENTIAL_STORE=file forces that backend, for tests and for hosts
   // with no reachable keyring.
-  const store = await resolveCredentialStore({
+  const options = {
     fallbackPath: fallbackCredentialPath(configFilePath),
-    // Local maintenance and failed diagnostics never read this store or probe the system keyring.
-    forceFile: globals.booleans.has("dry-run") || isLocalMaintenance || configurationError !== undefined || env.LANGFUSE_CREDENTIAL_STORE === "file",
-  });
+    keychainScope: resolve(configFilePath) === resolve(defaultConfigPath()) ? undefined : resolve(configFilePath),
+  };
+  const backends = new Map<StoreKind, Promise<CredentialStore>>();
+  const openStore = (kind: StoreKind): Promise<CredentialStore> => {
+    let result = backends.get(kind);
+    if (!result) {
+      result = resolveCredentialStore({...options, forceFile: kind === "file", requireSystem: kind === "keychain"});
+      backends.set(kind, result);
+    }
+    return result;
+  };
+  const offline = isLocalMaintenance || configurationError !== undefined || globals.booleans.has("dry-run")
+    || (globals.args[0] === "auth" && globals.args[1] === "status");
+  const forced = env.LANGFUSE_CREDENTIAL_STORE;
+  const selected = forced ? (forced === "system" ? "keychain" : parseStoreKind(forced)) : configFile.credentialStore;
+  const base: CredentialStore = offline || selected === "file" ? await openStore("file")
+    : selected === "keychain" ? {
+      id: "keychain", description: "system keychain", systemBacked: true,
+      get: async name => (await openStore("keychain")).get(name),
+      set: async (name, value) => (await openStore("keychain")).set(name, value),
+      delete: async name => (await openStore("keychain")).delete(name),
+    } : await resolveCredentialStore(options);
+  const forProfile = async (name: string) => {
+    const reference = configFile.profile(name)?.credentialStore;
+    return reference ? openStore(reference) : base;
+  };
+  const store: CredentialStore = {
+    ...base, forProfile,
+    get: async name => configFile.profile(name)?.credentialStore === null ? null : (await forProfile(name)).get(name),
+    set: async (name, value) => (await forProfile(name)).set(name, value),
+    delete: async name => (await forProfile(name)).delete(name),
+  };
   const environment = {
     host: env.LANGFUSE_BASE_URL ?? env.LANGFUSE_HOST,
     publicKey: env.LANGFUSE_PUBLIC_KEY,
@@ -254,7 +289,7 @@ async function runtimeConfig(globals: ParsedGlobals): Promise<RuntimeConfig> {
   } catch (error) {
     // An explicitly named profile that does not exist is a real error; an
     // absent configuration simply falls back to the public cloud host.
-    if (!isDoctor && !isLocalMaintenance &&
+    if (globals.args[0] !== "init" && !isDoctor && !isLocalMaintenance &&
         (globals.values.profile || globals.values.host || (globals.args[0] === "api" && environment.host))) throw error;
   }
 
@@ -277,7 +312,7 @@ async function runtimeConfig(globals: ParsedGlobals): Promise<RuntimeConfig> {
     outFile: globals.values["out-file"],
     configFile,
     configurationError,
-    store,
+    store, openStore,
     environment,
     hostFlag: globals.values.host,
     publicKeyFlag: globals.values["public-key"],
@@ -300,20 +335,21 @@ async function connect(config: RuntimeConfig) {
   return resolveCredentials(target, config.environment, config.store);
 }
 
-function printHelp(): void {
-  process.stdout.write(`langfuse-cli — Interact with Langfuse from the command line
+function printHelp(outFile?: string): void {
+  writeOutput(outFile, `langfuse-cli — Interact with Langfuse from the command line
 
-Usage: langfuse [options] <command>
+Usage: langfuse-cli [options] <command>
 
 Commands:
   init                    Guided setup: create or repair a profile
   doctor [--no-update-check] Diagnose connection and package/Skill versions
   api                     Interact with the Langfuse REST API
-  auth                    login | check | logout
+  auth                    login | check | status | logout
   profile                 add | update | list | show | use | remove
-  config                  path | show
-  skills                  status|install [--target all|codex|claude]
-  completion              Emit a zsh, bash or fish completion script
+  config                  path | show | use NAME | set default-profile NAME | set language en|zh
+  version                 Show CLI version
+  skills (alias: skill)   show (offline Markdown) | status|install [--target all|codex|claude]
+  completion              Emit a zsh, bash, fish, PowerShell or Elvish completion script
 
 Options:
   --profile <name>        Use a named profile for this command
@@ -322,13 +358,14 @@ Options:
   --config-file <path>    Config file (default: ${defaultConfigPath()})
   --env <path>            Load env vars from a file
   --api-version <version> Exact/major version, latest, or auto
+  --timeout-seconds <n>   Request timeout in seconds
   --timeout <ms>          Request timeout (default: ${DEFAULT_TIMEOUT_MS})
-  --output <format>       auto | table | json | raw (default: auto)
+  --output <format>       auto | table | text | json | raw (default: auto)
   --json                  Versioned JSON envelope (same as --output json)
   --raw                   Payload only, no envelope
-  --out-file <path>       Write the response body to a file
+  --out-file <path>       Write successful output atomically to a file
   -h, --help              Show help
-  --version               Show CLI version
+  -v, -V, --version       Show CLI version
 
 There is no --secret-key flag: an argument-borne secret leaks into shell
 history and the process list. Use \`langfuse-cli auth login\` or LANGFUSE_SECRET_KEY.
@@ -393,11 +430,11 @@ function resourceMap(contract: ApiContract): Map<string, CommandBinding[]> {
   return resources;
 }
 
-function printApiHelp(contract: ApiContract): void {
+function printApiHelp(contract: ApiContract, outFile?: string): void {
   const resources = [...canonicalResourceMap(contract)].sort(([left], [right]) =>
     left.localeCompare(right),
   );
-  process.stdout.write(`Usage: langfuse-cli api <resource> <action> [options]
+  writeOutput(outFile, `Usage: langfuse-cli api <resource> <action> [options]
 
 API snapshot: ${contract.apiVersion}
 
@@ -427,10 +464,10 @@ Action options:
 `);
 }
 
-function printResourceHelp(contract: ApiContract, resource: string): void {
+function printResourceHelp(contract: ApiContract, resource: string, outFile?: string): void {
   const bindings = resourceMap(contract).get(resource);
   if (!bindings) throw new CliError(`Unknown API resource: ${resource}`);
-  process.stdout.write(`Usage: langfuse-cli api ${resource} <action> [options]
+  writeOutput(outFile, `Usage: langfuse-cli api ${resource} <action> [options]
 
 Actions:
 ${bindings
@@ -565,7 +602,7 @@ function bodyFieldsSection(operation: ApiOperation): string {
   return `\nRequest body fields (pass with --body-json or --body-file):\n${lines.join("\n")}\n${unionNote}`;
 }
 
-function printOperationHelp(operation: ApiOperation): void {
+function printOperationHelp(operation: ApiOperation, outFile?: string): void {
   const positionals = operation.pathParameterOrder
     .map((name) => `<${name}>`)
     .join(" ");
@@ -603,7 +640,7 @@ function printOperationHelp(operation: ApiOperation): void {
       `  --max-items <number>           Item cap for --all (default ${DEFAULT_MAX_ITEMS})`,
     );
   }
-  process.stdout.write(`Usage: langfuse-cli api ${operation.command.resource} ${operation.command.action}${positionals ? ` ${positionals}` : ""} [options]
+  writeOutput(outFile, `Usage: langfuse-cli api ${operation.command.resource} ${operation.command.action}${positionals ? ` ${positionals}` : ""} [options]
 
 ${operation.summary ?? operation.operationId}
 ${operation.description ? `\n${operation.description}\n` : ""}
@@ -654,6 +691,7 @@ function parseJsonValue(value: string, kind?: ValueKind): JsonValue {
     throw new CliError(`Expected boolean, got ${value}`);
   }
   if (kind === "number") {
+    if (!value.trim()) throw new CliError("Expected a numeric value");
     const number = Number(value);
     if (!Number.isFinite(number)) throw new CliError(`Expected number, got ${value}`);
     return number;
@@ -705,6 +743,7 @@ function addParameterValue(
     if (Array.isArray(existing)) existing.push(parsed);
     else target[parameter.name] = [parsed];
   } else {
+    if (Object.hasOwn(target, parameter.name)) throw new CliError(`--${typedFlag} was specified more than once`);
     target[parameter.name] = parsed;
   }
 }
@@ -755,6 +794,7 @@ function setBodyValue(
     else body[field.name] = items;
     return;
   }
+  if (Object.hasOwn(body, field.name)) throw new CliError(`--${field.cliName} was specified more than once`);
   body[field.name] = parseJsonValue(raw ?? "true", field.kind);
 }
 
@@ -945,7 +985,7 @@ export async function parseOperationInput(
       continue;
     }
     if (option.name === "body-file") {
-      if (raw === undefined) throw new CliError("--body-file requires a path or -");
+      if (!raw?.trim()) throw new CliError("--body-file requires a path or -");
       completeBody = await readBodyFile(raw);
       continue;
     }
@@ -1044,19 +1084,21 @@ export interface PaginationFlags {
 
 export function extractPaginationFlags(tokens: string[]): PaginationFlags {
   const rest: string[] = [];
-  let all = false;
+  let all: boolean | undefined;
   let maxItems: number | undefined;
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
     const equals = token.indexOf("=");
     const name = equals === -1 ? token : token.slice(0, equals);
     if (name === "--all") {
+      if (all !== undefined) throw new CliError("--all was specified more than once");
       const value = equals === -1 ? "true" : token.slice(equals + 1);
       if (value !== "true" && value !== "false") throw new CliError("--all accepts only true or false via --all=true/false");
       all = value === "true";
       continue;
     }
     if (name === "--max-items") {
+      if (maxItems !== undefined) throw new CliError("--max-items was specified more than once");
       const value = equals === -1 ? tokens[++index] : token.slice(equals + 1);
       if (value === undefined || value.startsWith("--")) {
         throw new CliError("--max-items requires a value");
@@ -1069,7 +1111,7 @@ export function extractPaginationFlags(tokens: string[]): PaginationFlags {
     }
     rest.push(token);
   }
-  return { tokens: rest, all, maxItems };
+  return { tokens: rest, all: all ?? false, maxItems };
 }
 
 export function assertPaginationUsage(
@@ -1240,48 +1282,13 @@ export function schemaOutput(contract: ApiContract, resource?: string, action?: 
   };
 }
 
-async function saveOutput(path: string, content: string): Promise<void> {
-  let temporary: string | undefined;
-  try {
-    temporary = await mkdtemp(join(dirname(path), ".langfuse-output-"));
-    const file = join(temporary, "output");
-    await writeFile(file, content, {mode: 0o600});
-    await rename(file, path);
-  } catch (error) {
-    throw new CliError(
-      `Cannot write --out-file ${path}: ${error instanceof Error ? error.message : String(error)}`,
-      EXIT_LOCAL,
-    );
-  } finally {
-    if (temporary) await rm(temporary, {recursive: true, force: true});
+export async function writeResult(result: ApiResult, config: RuntimeConfig, command = "api", meta: Meta = {}): Promise<void> {
+  if (!result.ok) {
+    throw new CliError(`Langfuse returned HTTP ${result.status}`, EXIT_HTTP);
   }
-}
-
-export async function writeResult(
-  result: ApiResult,
-  config: RuntimeConfig,
-  command = "api",
-  meta: Meta = {},
-): Promise<void> {
-  if (config.outFile) {
-    const content =
-      result.body === null
-        ? ""
-        : typeof result.body === "string"
-        ? result.body
-        : JSON.stringify(result.body, null, 2);
-    await saveOutput(config.outFile, content ?? "");
-  } else {
-    process.stdout.write(
-      renderSuccess(config.outputMode, command, result.body, {
-        status: result.status,
-        profile: config.profile,
-        host: config.host,
-        ...meta,
-      }),
-    );
-  }
-  if (!result.ok) process.exitCode = EXIT_HTTP;
+  writeOutput(config.outFile, renderSuccess(config.outputMode, command, result.body, {
+    status: result.status, profile: config.profile, host: config.host, ...meta,
+  }));
 }
 
 const VERSIONS_USAGE = `Usage: langfuse-cli api versions <action>
@@ -1291,7 +1298,6 @@ Actions:
   current   The snapshot this command line resolves to
   detect    The server's version and the snapshot --api-version auto picks
 `;
-
 export async function runApi(
   config: RuntimeConfig,
   args: string[],
@@ -1305,7 +1311,7 @@ export async function runApi(
   const catalog = providedCatalog ?? (await loadContractCatalog());
   if (args[0] === "search") {
     if (config.apiVersion === "auto") throw new CliError("api search is offline; choose a bundled --api-version instead of auto");
-    if (config.curl || config.outFile) throw new CliError("api search does not support --curl or --out-file; redirect stdout to save results");
+    if (config.curl) throw new CliError("api search does not support --curl");
     const terms = args.slice(1).flatMap((term) => term.toLowerCase().trim().split(/\s+/)).filter(Boolean);
     if (!terms.length || args.slice(1).some((term) => term.startsWith("-"))) {
       throw new CliError("Usage: langfuse-cli api search <terms...> [--api-version VERSION] [--json]");
@@ -1323,13 +1329,14 @@ export async function runApi(
       summary: operation.summary ?? "", deprecated: operation.deprecated ?? false,
       apiVersion: contract.apiVersion,
     })).sort((left, right) => left.command.localeCompare(right.command));
-    process.stdout.write(renderSuccess(config.outputMode, "api.search", matches));
+    writeOutput(config.outFile, renderSuccess(config.outputMode, "api.search", matches));
     return;
   }
   if (args[0] === "versions") {
     const action = args[1] ?? "list";
+    if (args.length > 2) throw new CliError("Unexpected argument for api versions");
     if (action === "help" || action === "--help" || action === "-h") {
-      process.stdout.write(VERSIONS_USAGE);
+      writeOutput(config.outFile, VERSIONS_USAGE);
       return;
     }
     let data: Record<string, unknown>;
@@ -1366,8 +1373,8 @@ export async function runApi(
     }
     // Plain text unless a flag asks for a format: scripts capture
     // `$(langfuse-cli api versions current)` from a pipe, where `auto` means JSON.
-    const mode = config.outputFlag;
-    process.stdout.write(
+    const mode = config.outputFlag ?? (config.outFile ? config.outputMode : undefined);
+    writeOutput(config.outFile,
       mode === "json" || mode === "raw"
         ? renderSuccess(mode, `api.versions.${action}`, data, {
             profile: config.profile,
@@ -1390,12 +1397,12 @@ export async function runApi(
     args[0] === "--help" ||
     args[0] === "-h"
   ) {
-    printApiHelp(contract);
+    printApiHelp(contract, config.outFile);
     return;
   }
   if (["schema", "__schema", "__spec"].includes(args[0])) {
     if (args.length === 2 && ["help", "--help", "-h"].includes(args[1])) {
-      process.stdout.write("Usage: langfuse-cli api schema [resource] [action] --json\n");
+      writeOutput(config.outFile, "Usage: langfuse-cli api schema [resource] [action] --json\n");
       return;
     }
     if (args.length > 3 || args.slice(1).some((arg) => arg.startsWith("-"))) {
@@ -1403,11 +1410,11 @@ export async function runApi(
     }
     const schema = schemaOutput(contract, args[1], args[2]);
     if (config.outputMode === "table") {
-      if (args[2]) printOperationHelp(operationByCommand(contract, args[1], args[2]));
-      else if (args[1]) printResourceHelp(contract, args[1]);
-      else printApiHelp(contract);
+      if (args[2]) printOperationHelp(operationByCommand(contract, args[1], args[2]), config.outFile);
+      else if (args[1]) printResourceHelp(contract, args[1], config.outFile);
+      else printApiHelp(contract, config.outFile);
     } else {
-      process.stdout.write(
+      writeOutput(config.outFile,
         renderSuccess(config.outputMode, "api.schema", schema, {
           profile: config.profile,
           host: config.host,
@@ -1417,19 +1424,20 @@ export async function runApi(
     return;
   }
   if (args[0] === "help") {
-    if (!args[1]) printApiHelp(contract);
-    else if (!args[2]) printResourceHelp(contract, args[1]);
-    else printOperationHelp(operationByCommand(contract, args[1], args[2]));
+    if (args.length > 3) throw new CliError("Usage: langfuse-cli api help [resource] [action]");
+    if (!args[1]) printApiHelp(contract, config.outFile);
+    else if (!args[2]) printResourceHelp(contract, args[1], config.outFile);
+    else printOperationHelp(operationByCommand(contract, args[1], args[2]), config.outFile);
     return;
   }
   const resource = args[0];
   if (!args[1] || args[1] === "help" || args[1] === "--help" || args[1] === "-h") {
-    printResourceHelp(contract, resource);
+    printResourceHelp(contract, resource, config.outFile);
     return;
   }
   const operation = operationByCommand(contract, resource, args[1]);
   if (args[2] === "help" || args[2] === "-h" || args.slice(2).includes("--help")) {
-    printOperationHelp(operation);
+    printOperationHelp(operation, config.outFile);
     return;
   }
   assertOperationCallable(operation, contract.apiVersion, config.profile);
@@ -1445,8 +1453,7 @@ export async function runApi(
       ...(request.body === undefined ? {} : {body: JSON.parse(request.body)}),
       authenticationRequired: operation.auth.required, validation: "local_contract_only",
     };
-    if (config.outFile) await saveOutput(config.outFile, JSON.stringify(plan, null, 2) + "\n");
-    else process.stdout.write(renderSuccess(config.outputMode, "api.plan", plan));
+    writeOutput(config.outFile, renderSuccess(config.outputMode, "api.plan", plan));
     return;
   }
   // Credentials are resolved here, at the last possible moment, so every
@@ -1459,7 +1466,7 @@ export async function runApi(
     timeoutMs: config.timeoutMs,
   });
   if (config.curl) {
-    process.stdout.write(
+    writeOutput(config.outFile,
       `${renderCurl(client.prepare(operation, input), { showSecrets: config.showSecrets })}\n`,
     );
     return;
@@ -1477,7 +1484,7 @@ export async function runApi(
 }
 
 /** Options that exist only inside a connection subcommand. */
-const SUBCOMMAND_BOOLEANS = new Set(["secret-key-stdin", "no-verify", "no-update-check"]);
+const SUBCOMMAND_BOOLEANS = new Set(["secret-key-stdin", "no-verify", "no-update-check", "migrate"]);
 
 const PROFILE_USAGE = `Usage:
   langfuse-cli profile add <name> --host <url> --public-key <pk> [--description <text>] [--api-version <version>]
@@ -1514,7 +1521,9 @@ function parseSubcommandArgs(args: string[]): SubcommandArgs {
     }
     const equals = token.indexOf("=");
     const name = flagKey(equals === -1 ? token : token.slice(0, equals));
+    if (booleans.has(name) || Object.hasOwn(values, name)) throw new CliError(`--${name} was specified more than once`);
     if (SUBCOMMAND_BOOLEANS.has(name)) {
+      if (equals !== -1) throw new CliError(`--${name} takes no value`);
       booleans.add(name);
       continue;
     }
@@ -1528,6 +1537,30 @@ function parseSubcommandArgs(args: string[]): SubcommandArgs {
   return { values, booleans, positional };
 }
 
+function validateSubcommand(command: string, sub: SubcommandArgs): void {
+  const [action] = sub.positional;
+  const key = ["init", "doctor", "completion"].includes(command) ? command : `${command} ${action}`;
+  // Counts include the action when it is present.
+  const spec: Record<string, [number, number, ...string[]]> = {
+    init: [0, 0], doctor: [0, 0, "no-update-check"], completion: [1, 1],
+    "auth login": [1, 1, "secret-key-stdin", "no-verify"], "auth status": [1, 1],
+    "auth check": [1, 1], "auth logout": [1, 1], "profile list": [1, 1],
+    "profile add": [2, 2, "description"], "profile update": [2, 2, "description"],
+    "profile show": [1, 2], "profile use": [2, 2], "profile remove": [2, 2],
+    "config path": [1, 1], "config show": [1, 1], "config use": [2, 2],
+    "config set": [3, 3, "migrate"], "skills status": [1, 1, "target"], "skills install": [1, 1, "target"],
+  };
+  const definition = spec[key];
+  if (!definition) throw new CliError(`Unknown command: ${key.trim()}`);
+  const [min, max, ...options] = definition;
+  if (sub.positional.length < min || sub.positional.length > max || sub.positional.some(word => !word.trim())) {
+    throw new CliError(`Unexpected or missing argument for ${key}`);
+  }
+  for (const flag of [...Object.keys(sub.values), ...sub.booleans]) {
+    if (!options.includes(flag)) throw new CliError(`--${flag} is not supported by ${key}`);
+  }
+}
+
 function commandContext(
   config: RuntimeConfig,
   sub: SubcommandArgs,
@@ -1535,8 +1568,9 @@ function commandContext(
   return {
     config: config.configFile,
     configurationError: config.configurationError,
-    store: config.store,
+    store: config.store, openStore: config.openStore,
     outputMode: config.outputMode,
+    outFile: config.outFile,
     timeoutMs: config.timeoutMs,
     environment: config.environment,
     profileFlag: config.profileFlag,
@@ -1563,13 +1597,15 @@ async function runAuth(
   switch (sub.positional[0]) {
     case "login":
       return authLogin(context);
+    case "status":
+      return authStatus(context);
     case "check":
       return authCheck(context);
     case "logout":
       return authLogout(context);
     default:
       throw new CliError(
-        "Usage: langfuse-cli auth <login|check|logout>",
+        "Usage: langfuse-cli auth <login|check|status|logout>",
         EXIT_USAGE,
       );
   }
@@ -1625,12 +1661,24 @@ async function runConfig(
 ): Promise<void> {
   const context = commandContext(config, sub);
   switch (sub.positional[0]) {
+    case "use":
+    case "set": {
+      const args = sub.positional;
+      const set = args[0] === "set";
+      if (set && args[1] === "credential-store") return setCredentialStore(context, args[2], sub.booleans.has("migrate"));
+      if (sub.booleans.has("migrate")) throw new CliError("--migrate applies only to credential-store");
+      if (set && args[1] === "language" && args.length === 3) return setLanguage(context, args[2]);
+      if (args.length !== (set ? 3 : 2) || (set && args[1] !== "default-profile")) {
+        throw new CliError("Usage: langfuse-cli config use NAME | config set default-profile NAME | set language en|zh", EXIT_USAGE);
+      }
+      return profileUse(context, args[set ? 2 : 1], set ? "config.set" : "config.use");
+    }
     case "path":
       return configPath(context);
     case "show":
       return configShow(context);
     default:
-      throw new CliError("Usage: langfuse-cli config <path|show>", EXIT_USAGE);
+      throw new CliError("Usage: langfuse-cli config <path|show|use|set>", EXIT_USAGE);
   }
 }
 
@@ -1638,22 +1686,25 @@ async function runSkills(
   config: RuntimeConfig,
   sub: SubcommandArgs,
 ): Promise<void> {
+  if (sub.positional.length !== 1 || sub.booleans.size || Object.keys(sub.values).some(key => key !== "target")) {
+    throw new CliError("Usage: langfuse-cli skills status|install [--target all|codex|claude]", EXIT_USAGE);
+  }
   if (sub.positional[0] === "status") {
     const results = await inspectSkills(parseSkillTarget(sub.values.target));
     if (config.outputMode === "table") {
-      process.stdout.write(`${renderTable(["target", "status", "installed", "bundled", "directory"], results.map((result) => [result.target, result.status, result.installedVersion ?? "unknown", result.bundledVersion, result.directory]))}\n`);
-    } else process.stdout.write(renderSuccess(config.outputMode, "skills.status", results));
+      writeOutput(config.outFile, `${renderTable(["target", "status", "installed", "bundled", "directory"], results.map((result) => [result.target, result.status, result.installedVersion ?? "unknown", result.bundledVersion, result.directory]))}\n`);
+    } else writeOutput(config.outFile, renderSuccess(config.outputMode, "skills.status", results));
     return;
   }
   if (sub.positional[0] !== "install") {
     throw new CliError(
-      "Usage: langfuse-cli skills <status|install> [--target all|codex|claude]",
+      "Usage: langfuse-cli skills <show|status|install> [--target all|codex|claude]",
       EXIT_USAGE,
     );
   }
   const results = await installSkills(parseSkillTarget(sub.values.target));
   if (config.outputMode === "table") {
-    process.stdout.write(
+    writeOutput(config.outFile,
       `${renderTable(
         ["target", "installed", "updated", "unchanged", "directory"],
         results.map((result) => [
@@ -1667,7 +1718,7 @@ async function runSkills(
     );
     return;
   }
-  process.stdout.write(
+  writeOutput(config.outFile,
     renderSuccess(config.outputMode, "skills.install", results),
   );
 }
@@ -1682,11 +1733,9 @@ export async function run(argv: string[]): Promise<void> {
   // candidates rather than an error, which would corrupt the shell's display.
   if (raw[0] === "__complete") {
     try {
-      const configPathIndex = raw.indexOf("--config-file");
-      const config = await Config.load(
-        (configPathIndex !== -1 ? raw[configPathIndex + 1] : undefined) ??
-          defaultConfigPath(),
-      );
+      const configPath = flagValue(raw, "--config-file");
+      const path = configPath ?? defaultConfigPath();
+      const config = await Config.load(path).catch(() => Config.empty(path));
       process.stdout.write(
         renderCompletions(await complete(raw.slice(1), { config })),
       );
@@ -1698,13 +1747,30 @@ export async function run(argv: string[]): Promise<void> {
 
   try {
     const globals = extractGlobals(raw);
+    timeoutFromFlags(globals);
+    if (globals.args[0] === "help") {
+      globals.args.shift();
+      globals.args.push("--help");
+    }
+    if (globals.args[0] === "skill") globals.args[0] = "skills";
     const [command, ...args] = globals.args;
-    if (command === "--version") {
-      process.stdout.write(`${packageJson.version}\n`);
+    const file = globals.values["out-file"];
+    const mode = requestedOutputMode(globals) ?? (process.stdout.isTTY && !file ? "table" : "json");
+    if (globals.booleans.has("dry-run") && command !== "api") throw new CliError("--dry-run is only supported for API operations");
+    if (command !== "api" && (globals.booleans.has("curl") || globals.booleans.has("show-secrets"))) {
+      throw new CliError("--curl and --show-secrets require an API operation");
+    }
+    if (command === "version" && !args.length) {
+      writeOutput(file, mode === "table" ? `langfuse-cli ${packageJson.version}\n` : renderSuccess(mode, "version", {version: packageJson.version}));
+      return;
+    }
+    if (["--version", "-V", "-v"].includes(command) && !args.length) {
+      writeOutput(file, `${packageJson.version}\n`);
       return;
     }
     if (!command || command === "--help" || command === "-h") {
-      printHelp();
+      if (args.length) throw new CliError("Unexpected argument after help");
+      printHelp(file);
       return;
     }
     if (command === "get-skill") {
@@ -1716,16 +1782,34 @@ export async function run(argv: string[]): Promise<void> {
     // Connection commands parse their own options and would read --help as an
     // option that needs a value; `api` resolves its help from the contract.
     if (command !== "api" && (args.includes("--help") || args.includes("-h"))) {
-      if (command === "profile") process.stdout.write(PROFILE_USAGE);
-      else printHelp();
+      const topic = args.filter(arg => arg !== "--help" && arg !== "-h");
+      const actions: Record<string, string[]> = {
+        profile: ["add", "update", "list", "show", "use", "remove"],
+        skills: ["show", "status", "install"], auth: ["login", "check", "logout", "status"],
+        config: ["set", "show", "use", "path"], completion: ["zsh", "bash", "fish", "powershell", "elvish"],
+      };
+      if (topic.length && (topic.length > 1 || !actions[command]?.includes(topic[0]))) {
+        throw new CliError(`Unknown help topic: ${[command, ...topic].join(" ")}`);
+      }
+      if (command === "profile") writeOutput(file, PROFILE_USAGE);
+      else if (command === "skills") writeOutput(file, "Usage: langfuse-cli skill show | skills status|install [--target all|codex|claude]\n");
+      else if (command === "auth") writeOutput(file, "Usage: langfuse-cli auth login|status|check|logout [--profile NAME]\n");
+      else if (command === "config") writeOutput(file, "Usage: langfuse-cli config path | show | use NAME | set default-profile NAME | set language en|zh | set credential-store keychain|file [--migrate]\n");
+      else if (["init", "doctor", "version", "completion"].includes(command)) printHelp(file);
+      else throw new CliError(`Unknown help topic: ${command}`);
       return;
     }
-    if (globals.booleans.has("dry-run") && command !== "api") throw new CliError("--dry-run is only supported for API operations");
-    const config = await runtimeConfig(globals);
-    // `api` parses its options against the operation's contract; the
-    // connection-command parser would demand a value after --help or a boolean flag.
-    if (command === "api") return await runApi(config, args);
+    if (command === "skills" && args[0] === "show") {
+      if (args.length !== 1) throw new CliError("Usage: langfuse-cli skill show", EXIT_USAGE);
+      writeOutput(file, await bundledMarkdown());
+      return;
+    }
+    // Contract operations parse flags against their selected API version.
+    if (command === "api") return await runApi(await runtimeConfig(globals), args);
     const sub = parseSubcommandArgs(args);
+    if (command === "profile" && !sub.positional.length) sub.positional.push("list");
+    validateSubcommand(command, sub);
+    const config = await runtimeConfig(globals);
     switch (command) {
       case "init":
         return await init(commandContext(config, sub));
@@ -1740,7 +1824,7 @@ export async function run(argv: string[]): Promise<void> {
       case "skills":
         return await runSkills(config, sub);
       case "completion":
-        process.stdout.write(
+        writeOutput(file,
           renderCompletionScript(parseCompletionShell(sub.positional[0])),
         );
         return;
@@ -1749,7 +1833,11 @@ export async function run(argv: string[]): Promise<void> {
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`${message}\n`);
-    process.exitCode = error instanceof CliError ? error.exitCode : 1;
+    const status = error instanceof CliError ? error.exitCode : 1;
+    const format = flagValue(raw, "--output");
+    const human = (format === "table" || format === "text" || ((!format || format === "auto") && process.stdout.isTTY && !flagValue(raw, "--out-file")))
+      && !raw.includes("--raw") && !raw.includes("--json");
+    process.stderr.write((human ? message : JSON.stringify(errorEnvelope(status, message))) + "\n");
+    process.exitCode = status;
   }
 }

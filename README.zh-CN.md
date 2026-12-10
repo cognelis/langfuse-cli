@@ -25,6 +25,21 @@ langfuse-cli doctor --json
 langfuse-cli api prompts list --limit 5
 ```
 
+## 日常管理命令
+
+| 用途 | 命令 |
+|---|---|
+| 查看帮助或版本 | `help`、`help profile`、`version`、`--version` |
+| 初次配置和诊断 | `init`、`doctor` |
+| 管理连接配置 | `profile add/update/list/show/use/remove` |
+| 管理认证 | `auth status` 查看本地凭据来源，`auth check` 向服务验证身份。用 `auth login/logout` 保存或移除登录。 |
+| 管理配置文件 | `config path`、`config show`、`config use NAME`、`config set`（可设置的项目因 CLI 而异） |
+| 阅读或维护 Agent Skill | `skill show` 输出内置 Markdown；`skill status/install --target codex\|claude\|all` 检查或更新已安装的副本。也可以用复数 `skills`。 |
+
+命令前加 `langfuse-cli`。例如，首次登录前就能运行 `langfuse-cli skill show`。脚本可用 `langfuse-cli profile list --output json`，生成补全脚本可用 `langfuse-cli completion zsh`。
+
+用 `langfuse-cli config set default-profile NAME` 指定已有的默认 profile。
+
 ### 脚本速查
 
 | 命令 | 脚本读取的结果 |
@@ -63,7 +78,9 @@ bun run compile ./langfuse-cli --target bun-linux-arm64   # 交叉编译
 
 ## 认证与多环境
 
-`langfuse-cli init` 在交互终端中创建或修复 profile，隐藏输入的 Secret Key。它先验证连接，再保存密钥并激活 profile，最后可按提示安装 Skill。重定向输入或输出时会列出可用的非交互命令。
+`langfuse-cli init` 在交互终端中创建或修复 profile，隐藏输入的 Secret Key。它先验证连接，再保存密钥并激活 profile，验证失败时可重试或修改输入，安装 Skill 时可选择 Codex、Claude、两者或跳过。重定向输入或输出时会列出可用的非交互命令。
+
+新 profile 名称以 ASCII 字母或数字开头，之后可使用字母、数字、点、下划线和连字符，总长最多 64 个字符。已有名称仍可使用。添加 profile 后可用 `profile use NAME` 选中，删除当前 profile 会清空选择。
 
 在 CI 的密钥管理中配置 `LANGFUSE_HOST`、`LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`，关闭 shell 跟踪后运行 `langfuse-cli doctor --json`。需要在脚本中持久化 profile 时，可以通过标准输入传递已注入的密钥：
 
@@ -74,7 +91,7 @@ printf '%s' "$LANGFUSE_SECRET_KEY" | langfuse-cli auth login --secret-key-stdin
 langfuse-cli doctor --json
 ```
 
-交互运行 `auth login` 会隐藏输入。仅在有意离线配置时使用 `--no-verify`。`config show` 和 `profile show` 只报告密钥是否存在。用 `--profile` 临时选择环境，用 `profile use` 修改默认环境：
+交互运行 `auth login` 会隐藏输入。仅在有意离线配置时使用 `--no-verify`。`config show` 和 `profile list` 只读取公开配置。`profile show` 还会检查密钥是否存在。用 `--profile` 临时选择环境，用 `profile use` 修改默认环境：
 
 ```sh
 langfuse-cli --profile test init
@@ -97,7 +114,11 @@ langfuse-cli --profile prod api projects list
 | Windows | 当前用户的 DPAPI 加密存储 | `powershell` |
 | 系统存储不可用时 | `credentials.json`，权限 0600 | 文件后备存储 |
 
-密钥通过标准输入交给存储工具。使用文件后备存储时 CLI 会提示；也可以用 `LANGFUSE_CREDENTIAL_STORE=file` 显式选择。
+运行 `langfuse-cli config set credential-store keychain` 或 `langfuse-cli config set credential-store file` 可持久设置新凭据的存储位置。选择本地明文文件时需要在交互终端确认，文件权限为 0600。已保存的 profile 仍从原后端读取。再次运行 `auth login` 或 `init` 替换密钥时，会使用当前默认后端（包括环境变量覆盖），提交成功后清理原条目。添加 `--migrate` 会复制并验证所有待迁移的密钥，再统一切换引用、清理旧凭据。回执中 `credentialStore` 是目标后端，`migrated` 是迁移数量。使用 `config show` 查看设置。
+
+`LANGFUSE_CREDENTIAL_STORE=system`（或 `keychain`）及 `LANGFUSE_CREDENTIAL_STORE=file` 继续覆盖本次进程中新凭据的默认后端。没有显式设置时，CLI 自动探测系统工具，工具不可用时使用受限文件。已保存凭据仍按各自的后端引用读取。
+
+默认配置继续使用原钥匙串条目。其他配置路径使用独立条目。同目录的 `config.json` 对应 `credentials.json`，其他配置文件对应 `<配置文件名>.credentials.json`。旧的自定义配置如使用了共享钥匙串条目或共享凭据文件，升级到 4.0.0 时请对每个受影响的 profile 执行一次 `langfuse-cli --config-file PATH auth login --profile NAME`，原条目会保留。
 
 ## 连接诊断
 
@@ -168,7 +189,7 @@ auth login|check|logout
 profile add|update|list|show|use|remove
 config path|show
 skills install [--target all|codex|claude]
-completion zsh|bash|fish
+completion zsh|bash|fish|powershell|elvish
 ```
 
 ## 终端与脚本输出
@@ -198,18 +219,20 @@ completion zsh|bash|fish
 
 ```console
 $ langfuse-cli profile list
-current  name  host                                key
--------  ----  ----------------------------------  ------
-         prod  https://langfuse.example.com        stored
-*        test  https://langfuse-test.example.com   stored
+current  name  host                                public key
+-------  ----  ----------------------------------  ------------
+         prod  https://langfuse.example.com        pk-lf-prod
+*        test  https://langfuse-test.example.com   pk-lf-test
 Profile: test
 
-$ langfuse-cli profile list | jq -r '.data[].name'
+$ langfuse-cli profile list | jq -r '.data.profiles[].name'
 prod
 test
 ```
 
-表格的 profile 信息及一般诊断写到 stderr。`doctor` 的检查报告属于结果，写到 stdout。成功时，`--out-file <path>` 将所选格式的结果原子写入文件，stdout 为空。
+表格的 profile 信息及一般诊断写到 stderr。`doctor` 的检查报告属于结果，写到 stdout。成功时，`--out-file <path>` 将所选格式的结果原子写入文件，stdout 为空。文件默认保存 JSON 外层结构，`--raw` 仅保存数据，`--output text` 保存表格。Skill 和补全脚本始终是纯文本。JSON 错误会写入 stderr，含 `schemaVersion` 和 `error.code/message`。
+
+用 `--timeout-seconds 30` 设置 30 秒超时。原来的 `--timeout 30000` 继续按毫秒计。
 
 ## 退出码
 
@@ -265,16 +288,25 @@ codex plugin marketplace add /absolute/path/to/langfuse-cli
 
 ## Shell 补全
 
+要让新开的 zsh 都能用 Tab 补全，先把脚本保存到自己的补全目录：
+
+```zsh
+mkdir -p ~/.zsh/completions && langfuse-cli completion zsh --out-file ~/.zsh/completions/_langfuse-cli
+```
+
+如果这个目录还没加入 `fpath`，在 `${ZDOTDIR:-$HOME}/.zshrc` 里加入下面这行，放在已有的 `compinit` 或调用它的框架之前：
+
+```zsh
+fpath=(~/.zsh/completions $fpath)
+```
+
+如果启动文件还没有初始化补全，就在下一行加上 `autoload -Uz compinit && compinit`。新开 zsh，输入 `langfuse-cli profile li` 再按 Tab，应补全为 `list`。如果缓存漏掉了新脚本，在这个终端运行一次 `autoload -Uz compinit && compinit` 即可刷新。升级 CLI 后重新执行生成脚本的命令。
+
+只想在当前 zsh 临时使用时，执行 `autoload -Uz compinit && compinit`，再执行 `source <(langfuse-cli completion zsh)`。也支持为 bash、fish、powershell 和 elvish 生成脚本。
+
+补全说明默认使用英文。在 `langfuse-cli init` 中可以选择英文或中文，也可以随时运行 `langfuse-cli config set language zh` 切换到中文。用 `en` 切回英文，用 `langfuse-cli config show` 查看当前设置。该设置适用于此 CLI 的所有 profile。
+
 ```sh
-# zsh：选择 $fpath 已包含的目录
-langfuse-cli completion zsh > ~/.zsh/completions/_langfuse-cli
-exec zsh
-
-# 若为新目录，在现有 compinit 前加入 $fpath
-#   fpath=(~/.zsh/completions $fpath)
-# oh-my-zsh 也可使用 ~/.oh-my-zsh/completions
-# 该目录一般已在 $fpath 中
-
 # bash
 langfuse-cli completion bash > /usr/local/etc/bash_completion.d/langfuse-cli
 
@@ -324,7 +356,7 @@ langfuse-cli --api-version 4.16.0 --json api schema prompts create
 langfuse-cli --api-version 4.16.0 --dry-run --out-file plan.json api prompts create --type text --name draft --prompt 'Hello'
 ```
 
-`--out-file` 在验证成功后原子替换目标文件，Unix 权限为 0600，父目录须已存在；目标若为符号链接，将替换链接本身。文件里是计划对象，不含输出外层结构。执行时复用原始请求体和相同的 API 版本，移除 `--dry-run`，并为响应另选路径，避免覆盖计划。
+`--out-file` 在验证成功后原子替换目标文件，Unix 权限为 0600，自动创建缺少的父目录；目标若为符号链接，将替换链接本身。文件内的 `data` 是计划对象。添加 `--raw` 可直接保存该对象。执行时复用原始请求体和相同的 API 版本，移除 `--dry-run`，并为响应另选路径，避免覆盖计划。
 
 ### 选择一个请求体来源
 
@@ -354,6 +386,8 @@ langfuse-cli api prompts list --limit 10 --all=true --max-items 50
 [Langfuse API 参考](https://api.reference.langfuse.com/) · [维护与构建](MAINTENANCE.md) · [一致性测试](conformance/README.md) · [变更记录](CHANGELOG.md) · [贡献者](CONTRIBUTORS.md)
 
 ## 离线预览与文件导出
+
+离线预览使用随包的 API 版本。执行分页请求时可以加 --all。
 
 离线生成请求计划。
 

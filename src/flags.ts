@@ -14,6 +14,7 @@ export const GLOBAL_VALUE_FLAG_NAMES = [
   "env",
   "api-version",
   "timeout",
+  "timeout-seconds",
   "out-file",
   "output",
 ] as const;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -103,9 +103,9 @@ describe("profile storage", () => {
     expect(() => config.updateProfile("test", { host: "https://u:TOP_SECRET@host.example" })).toThrow();
     expect(config.profile("test")?.host).toBe(HOST);
   });
-  test("the first profile added becomes current", () => {
+  test("the first profile requires explicit selection", () => {
     const config = configWith({ a: { host: HOST, publicKey: "pk-a" } });
-    expect(config.currentProfile).toBe("a");
+    expect(config.currentProfile).toBeUndefined();
   });
 
   test("adding a duplicate name fails", () => {
@@ -179,13 +179,13 @@ describe("profile storage", () => {
     }
   });
 
-  test("removing the current profile promotes another one", () => {
+  test("removing the current profile clears the selection", () => {
     const config = configWith(
       { a: { host: HOST, publicKey: "pk-a" }, b: { host: HOST, publicKey: "pk-b" } },
       "a",
     );
     config.removeProfile("a");
-    expect(config.currentProfile).toBe("b");
+    expect(config.currentProfile).toBeUndefined();
   });
 
   test("round-trips through disk with 0600 permissions", async () => {
@@ -197,7 +197,7 @@ describe("profile storage", () => {
       await config.save();
 
       const reloaded = await Config.load(path);
-      expect(reloaded.profile("prod")).toEqual({ host: HOST, publicKey: "pk-prod" });
+      expect(reloaded.profile("prod")).toEqual({ credentialStore: null, host: HOST, publicKey: "pk-prod" });
 
       const stats = await Bun.file(path).stat();
       expect(stats.mode & 0o777).toBe(0o600);
@@ -235,7 +235,7 @@ describe("profile storage", () => {
       );
       const config = await Config.load(path);
       expect(config.names()).toEqual(["ok"]);
-      expect(config.currentProfile).toBe("ok");
+      expect(config.currentProfile).toBeUndefined();
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -359,6 +359,47 @@ describe("credential file fallback", () => {
     }
   });
 
+  test.skipIf(process.platform === "win32")("reads and mutations reject unsafe credential files", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "langfuse-file-store-access-"));
+    try {
+      const path = join(directory, "credentials.json");
+      const protectedPath = join(directory, "outside.json");
+      const original = '{"a":"original"}';
+      await writeFile(protectedPath, original, {mode: 0o600});
+      const store = fileStore(path);
+      const rejectAccess = async () => {
+        await expect(store.get("a")).rejects.toMatchObject({exitCode: 3});
+        await expect(store.set("a", "replacement")).rejects.toMatchObject({exitCode: 3});
+        await expect(store.delete("a")).rejects.toMatchObject({exitCode: 3});
+      };
+      await symlink(protectedPath, path);
+      await rejectAccess();
+      expect((await lstat(path)).isSymbolicLink()).toBe(true);
+      expect(await readFile(protectedPath, "utf8")).toBe(original);
+      await rm(path);
+      expect(Bun.spawnSync(["mkfifo", path]).exitCode).toBe(0);
+      await rejectAccess();
+      expect((await lstat(path)).isFIFO()).toBe(true);
+      await rm(path);
+      await mkdir(path);
+      await rejectAccess();
+      await rm(path, {recursive: true});
+      await writeFile(path, original, {mode: 0o600});
+      expect(await store.get("a")).toBe("original");
+      for (const mode of [0o640, 0o606]) {
+        await chmod(path, mode);
+        await rejectAccess();
+        expect(await readFile(path, "utf8")).toBe(original);
+      }
+      await chmod(path, 0o600);
+      const getuid = process.getuid!;
+      const actual = getuid();
+      process.getuid = () => actual + 1000;
+      try { await rejectAccess(); } finally { process.getuid = getuid; }
+      expect(await store.get("a")).toBe("original");
+    } finally { await rm(directory, {recursive: true, force: true}); }
+  });
+
   test("is reported as not system-backed so callers can warn", () => {
     expect(fileStore("/tmp/x.json").systemBacked).toBe(false);
   });
@@ -374,5 +415,152 @@ describe("error typing", () => {
       expect(error).toBeInstanceOf(CliError);
       expect((error as CliError).exitCode).toBe(3);
     }
+  });
+});
+
+test("a stale writer leaves the newer configuration and credentials intact", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "langfuse-stale-config-"));
+  try {
+    const path = join(directory, "config.json");
+    const first = await Config.load(path);
+    const stale = await Config.load(path);
+    first.addProfile("alpha", HOST, "pk");
+    await first.save();
+    const store = trackingStore({alpha: "old"});
+    await expect(stale.save({store, name: "alpha", value: "replacement"})).rejects.toMatchObject({exitCode: 3});
+    expect(store.reads).toEqual([]);
+    expect((await Config.load(path)).names()).toEqual(["alpha"]);
+    expect(await store.get("alpha")).toBe("old");
+  } finally { await rm(directory, {recursive: true, force: true}); }
+});
+
+test("a credential change is rolled back when the config replacement fails", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "langfuse-rollback-config-"));
+  try {
+    const path = join(directory, "config.json");
+    const config = Config.empty(path);
+    config.addProfile("alpha", HOST, "pk");
+    const base = trackingStore({alpha: "old"});
+    const store: CredentialStore = {
+      ...base,
+      async set(name, value) {
+        await base.set(name, value);
+        // Replacing an existing directory with a file must fail on every platform.
+        if (value === "replacement") await mkdir(path);
+      },
+    };
+    await expect(config.save({store, name: "alpha", value: "replacement"})).rejects.toMatchObject({exitCode: 3});
+    expect(await base.get("alpha")).toBe("old");
+  } finally { await rm(directory, {recursive: true, force: true}); }
+});
+
+describe("credential-store migration", () => {
+  const fixture = async () => {
+    const directory = await mkdtemp(join(tmpdir(), "langfuse-store-transition-"));
+    const path = join(directory, "config.json");
+    const config = Config.empty(path);
+    const file = fileStore(join(directory, "credentials.json"));
+    const keychain = trackingStore();
+    for (const name of ["alpha", "beta"]) {
+      config.addProfile(name, HOST, "pk");
+      await config.save({store: file, name, value: "secret-" + name});
+    }
+    config.useProfile("beta");
+    await config.save();
+    const openStore = async (kind: string) => kind === "file" ? file : keychain;
+    return {directory, path, config, file, keychain, openStore};
+  };
+
+  test("changing the preference preserves old references and migrates all accounts on request", async () => {
+    const {directory, path, config, file, keychain, openStore} = await fixture();
+    try {
+      expect(await config.changeStore("keychain", false, "file", openStore)).toEqual({moved: 0, missing: 0});
+      const reopened = await Config.load(path);
+      expect(reopened.credentialStore).toBe("keychain");
+      expect(reopened.profile("alpha")?.credentialStore).toBe("file");
+      expect(keychain.reads).toEqual([]);
+      expect(await reopened.changeStore("keychain", true, "keychain", openStore)).toEqual({moved: 2, missing: 0});
+      const saved = await Config.load(path);
+      expect(saved.currentProfile).toBe("beta");
+      for (const name of ["alpha", "beta"]) {
+        expect(saved.profile(name)?.credentialStore).toBe("keychain");
+        expect(await file.get(name)).toBeNull();
+        expect(await keychain.get(name)).toBe("secret-" + name);
+      }
+      expect(await saved.changeStore("keychain", true, "keychain", openStore)).toEqual({moved: 0, missing: 0});
+      expect(await readFile(path, "utf8")).not.toContain("secret-alpha");
+    } finally { await rm(directory, {recursive: true, force: true}); }
+  });
+
+  test("a missing source credential cannot select an unrelated destination entry", async () => {
+    const {directory, config, file, keychain, openStore} = await fixture();
+    try {
+      await file.delete("alpha");
+      await keychain.set("alpha", "unrelated");
+      expect(await config.changeStore("keychain", true, "file", openStore)).toEqual({moved: 1, missing: 1});
+      expect(config.profile("alpha")?.credentialStore).toBe("file");
+      expect(await keychain.get("alpha")).toBe("unrelated");
+    } finally { await rm(directory, {recursive: true, force: true}); }
+  });
+
+  test.each(["verify", "cleanup"])("rotation restores the original key and config when %s fails", async stage => {
+    const {directory, path, config, file, keychain} = await fixture();
+    try {
+      const original = await readFile(path, "utf8");
+      await keychain.set("alpha", "unrelated");
+      config.updateProfile("alpha", {host: "https://new.example", publicKey: "new-public-key"});
+      if (stage === "verify") {
+        const get = keychain.get.bind(keychain);
+        keychain.get = async name => {
+          const value = await get(name);
+          return value === "replacement" ? null : value;
+        };
+      } else {
+        const remove = file.delete.bind(file);
+        file.delete = async name => {
+          // At cleanup time the new config and credential must already be usable together.
+          expect((await Config.load(path)).profile(name)).toMatchObject({host: "https://new.example", credentialStore: "keychain"});
+          expect(await keychain.get(name)).toBe("replacement");
+          await remove(name);
+          throw new Error("source cleanup interrupted");
+        };
+      }
+      await expect(config.save({store: file, target: keychain, name: "alpha", value: "replacement"})).rejects.toMatchObject({exitCode: 3});
+      expect(await readFile(path, "utf8")).toBe(original);
+      expect(await file.get("alpha")).toBe("secret-alpha");
+      expect(await file.get("beta")).toBe("secret-beta");
+      expect(await keychain.get("alpha")).toBe("unrelated");
+    } finally { await rm(directory, {recursive: true, force: true}); }
+  });
+
+  test.each(["destination", "cleanup"])("a %s failure restores all references and both stores", async stage => {
+    const {directory, path, config, file, keychain, openStore} = await fixture();
+    try {
+      const old = await readFile(path, "utf8");
+      await keychain.set("alpha", "previous");
+      if (stage === "destination") {
+        const set = keychain.set.bind(keychain);
+        keychain.set = async (name, secret) => {
+          await set(name, secret);
+          if (name === "beta" && secret === "secret-beta") throw new Error("destination failed after writing");
+        };
+      } else {
+        const remove = file.delete.bind(file);
+        file.delete = async name => {
+          await remove(name);
+          if (name === "beta") throw new Error("source cleanup failed after removal");
+        };
+      }
+      await expect(config.changeStore("keychain", true, "file", openStore)).rejects.toMatchObject({exitCode: 3});
+      expect(await readFile(path, "utf8")).toBe(old);
+      expect(await file.get("alpha")).toBe("secret-alpha");
+      expect(await file.get("beta")).toBe("secret-beta");
+      expect(await keychain.get("alpha")).toBe("previous");
+      expect(await keychain.get("beta")).toBeNull();
+    } finally { await rm(directory, {recursive: true, force: true}); }
+  });
+
+  test("different configuration filenames use different file stores in the same directory", () => {
+    expect(fallbackCredentialPath("/some/path/config.json")).not.toBe(fallbackCredentialPath("/some/path/staging.json"));
   });
 });

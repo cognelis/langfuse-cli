@@ -11,6 +11,7 @@ import {
   Config,
   normalizeHost,
   profileDescription,
+  parseLanguage,
   resolveCredentials,
   type ResolvedConnection,
 } from "../config";
@@ -19,7 +20,7 @@ import {
   loadContractCatalog,
   resolveContractVersion,
 } from "../contracts/loader";
-import type { CredentialStore } from "../credentials";
+import { forProfile, parseStoreKind, storeKind, type StoreKind, type CredentialStore } from "../credentials";
 import { CliError, EXIT_CONFIG, EXIT_USAGE } from "../errors";
 import {
   CHECK_API,
@@ -31,6 +32,7 @@ import {
 } from "../doctor";
 import {
   renderSuccess,
+  writeOutput,
   writeWarnings,
   type Meta,
   type OutputMode,
@@ -38,7 +40,7 @@ import {
 import { renderKeyValues, renderTable, writeContext } from "../table";
 import {
   assertInteractive,
-  promptSecret,
+  promptSecret, isInteractive, promptYesNo,
   readSecretFromStdin,
 } from "../prompt";
 import { checkAuth, checkHealth } from "../verify";
@@ -47,7 +49,9 @@ export interface CommandContext {
   config: Config;
   configurationError?: string;
   store: CredentialStore;
+  openStore: (kind: StoreKind) => Promise<CredentialStore>;
   outputMode: OutputMode;
+  outFile?: string;
   timeoutMs: number;
   environment: { host?: string; publicKey?: string; secretKey?: string };
   profileFlag?: string;
@@ -80,14 +84,14 @@ function emit(
 ): void {
   if (context.outputMode === "table" && table) {
     const rendered = table();
-    if (rendered) process.stdout.write(`${rendered}\n`);
+    if (rendered) writeOutput(context.outFile, `${rendered}\n`);
     writeContext(meta.profile);
   } else {
-    process.stdout.write(renderSuccess(context.outputMode, command, data, meta));
+    writeOutput(context.outFile, renderSuccess(context.outputMode, command, data, meta));
   }
   // JSON output keeps warnings inside meta; the human-readable form would drop
   // them entirely, so they go to stderr instead of being lost.
-  if (context.outputMode === "table" && meta.warnings?.length) {
+  if (context.outputMode !== "json" && meta.warnings?.length) {
     writeWarnings(meta.warnings);
   }
 }
@@ -128,6 +132,12 @@ async function resolveConnection(
  * There is deliberately no `--secret-key` flag: a secret passed as an argument
  * lands in shell history and in every process listing on the machine.
  */
+export async function saveProfileSecret(context: CommandContext, name: string, secret: string): Promise<CredentialStore> {
+  const target = await context.openStore(storeKind(context.store));
+  await context.config.save({store: context.store, target, name, value: secret});
+  return target;
+}
+
 export async function authLogin(context: CommandContext): Promise<void> {
   const name = targetProfile(context);
   const profile = context.config.profile(name);
@@ -174,29 +184,38 @@ export async function authLogin(context: CommandContext): Promise<void> {
     }
   }
 
-  await context.store.set(name, secretKey);
   if (publicKey !== profile.publicKey) {
     context.config.updateProfile(name, { publicKey });
-    await context.config.save();
   }
-  if (!context.store.systemBacked) {
+  const backend = await saveProfileSecret(context, name, secretKey);
+  if (!backend.systemBacked) {
     warnings.push(
-      `no system credential store was available; the secret key is in ${context.store.description}`,
+      `the secret key was saved to ${backend.description}`,
     );
   }
   emit(
     context,
     "auth.login",
-    { profile: name, host: profile.host, store: context.store.id, verified: !skipVerify },
+    { profile: name, host: profile.host, store: backend.id, verified: !skipVerify },
     { profile: name, host: profile.host, warnings },
     () =>
       renderKeyValues([
         ["profile", name],
         ["host", profile.host],
-        ["secret key", `stored (${context.store.id})`],
+        ["secret key", `stored (${backend.id})`],
         ["verified", yesNo(!skipVerify)],
       ]),
   );
+}
+
+export function authStatus(context: CommandContext): void {
+  const target = context.config.resolveTarget({
+    explicitHost: context.hostFlag, explicitPublicKey: context.publicKeyFlag,
+    selectedProfile: context.profileFlag, environmentHost: context.environment.host,
+  });
+  const source = context.environment.secretKey ? "environment" : target.profile && !target.environmentOnly ? "profile" : "none";
+  emit(context, "auth.status", {profile: target.profile ?? null, credentialSource: source, verified: false}, {},
+    () => renderKeyValues([["host", target.host], ["credential source", source], ["verified", "no"]]));
 }
 
 export async function authCheck(context: CommandContext): Promise<void> {
@@ -229,7 +248,8 @@ export async function authCheck(context: CommandContext): Promise<void> {
 
 export async function authLogout(context: CommandContext): Promise<void> {
   const name = targetProfile(context);
-  await context.store.delete(name);
+  if (!context.config.profile(name)) throw new CliError(`Profile '${name}' does not exist`, EXIT_CONFIG);
+  await context.config.save({store: context.store, name, value: null});
   emit(
     context,
     "auth.logout",
@@ -264,6 +284,7 @@ export async function profileAdd(
     context,
     "profile.add",
     {
+      name,
       profile: name,
       ...(description ? { description } : {}),
       host: normalizeHost(host),
@@ -342,23 +363,14 @@ export async function profileUpdate(
   const apiVersion = await profileApiVersion(context, host ?? existing.host);
   const hostChanges =
     host !== undefined && normalizeHost(host) !== existing.host;
-  if (hostChanges) {
-    try {
-      await context.store.delete(name);
-    } catch (error) {
-      throw new CliError(
-        `Address unchanged: the stored secret key for '${name}' could not be cleared (${error instanceof Error ? error.message : String(error)})`,
-        EXIT_CONFIG,
-      );
-    }
-  }
   context.config.updateProfile(name, { host, publicKey, description, apiVersion });
-  await context.config.save();
+  await context.config.save(hostChanges ? {store: context.store, name, value: null} : undefined);
   const updated = context.config.profile(name);
   emit(
     context,
     "profile.update",
     {
+      name,
       profile: name,
       ...(updated?.description ? { description: updated.description } : {}),
       host: updated?.host,
@@ -376,22 +388,11 @@ export async function profileUpdate(
 }
 
 export async function profileList(context: CommandContext): Promise<void> {
-  const profiles = await Promise.all(
-    context.config.names().map(async (name) => {
-      const profile = context.config.profile(name);
-      return {
-        name,
-        ...(profile?.description ? { description: profile.description } : {}),
-        host: profile?.host ?? "",
-        ...(profile?.apiVersion ? { apiVersion: profile.apiVersion } : {}),
-        publicKey: profile?.publicKey ?? "",
-        hasSecret: Boolean(await context.store.get(name)),
-        current: name === context.config.currentProfile,
-      };
-    }),
-  );
+  const profiles = context.config.names().map((name) => ({
+    name, ...context.config.profiles[name], current: name === context.config.currentProfile,
+  }));
   if (context.outputMode === "table" && profiles.length === 0) {
-    process.stdout.write("No profiles configured. Run `langfuse-cli init`.\n");
+    writeOutput(context.outFile, "No profiles configured. Run `langfuse-cli init`.\n");
     return;
   }
   // Optional columns appear only once some profile sets them.
@@ -400,7 +401,7 @@ export async function profileList(context: CommandContext): Promise<void> {
   emit(
     context,
     "profile.list",
-    profiles,
+    { current: context.config.currentProfile ?? null, profiles },
     { profile: context.config.currentProfile },
     () =>
       renderTable(
@@ -410,7 +411,7 @@ export async function profileList(context: CommandContext): Promise<void> {
           ...(described ? ["description"] : []),
           "host",
           ...(versioned ? ["api version"] : []),
-          "key",
+          "public key",
         ],
         profiles.map((profile) => [
           profile.current ? "*" : "",
@@ -418,7 +419,7 @@ export async function profileList(context: CommandContext): Promise<void> {
           ...(described ? [profile.description ?? ""] : []),
           profile.host,
           ...(versioned ? [profile.apiVersion ?? ""] : []),
-          profile.hasSecret ? "stored" : "missing",
+          profile.publicKey,
         ]),
       ),
   );
@@ -433,19 +434,21 @@ export async function profileShow(
   if (!profile) {
     throw new CliError(`Profile '${name}' does not exist`, EXIT_CONFIG);
   }
-  const hasSecret = Boolean(await context.store.get(name));
+  const backend = await forProfile(context.store, name);
+  const hasSecret = profile.credentialStore !== null && Boolean(await backend.get(name));
   const current = name === context.config.currentProfile;
   emit(
     context,
     "profile.show",
     {
+      name,
       profile: name,
       ...(profile.description ? { description: profile.description } : {}),
       host: profile.host,
       ...(profile.apiVersion ? { apiVersion: profile.apiVersion } : {}),
       publicKey: profile.publicKey,
       hasSecret,
-      store: context.store.id,
+      store: backend.id,
       current,
     },
     { host: profile.host },
@@ -456,7 +459,7 @@ export async function profileShow(
         ["host", profile.host],
         ...optionalRow("api version", profile.apiVersion),
         ["public key", profile.publicKey],
-        ["secret key", hasSecret ? `stored (${context.store.id})` : "missing"],
+        ["secret key", hasSecret ? `stored (${backend.id})` : "missing"],
         ["current", yesNo(current)],
       ]),
   );
@@ -465,13 +468,14 @@ export async function profileShow(
 export async function profileUse(
   context: CommandContext,
   name: string,
+  command = "profile.use",
 ): Promise<void> {
   context.config.useProfile(name);
   await context.config.save();
   emit(
     context,
-    "profile.use",
-    { profile: name },
+    command,
+    { current: name, profile: name },
     { profile: name },
     () => `Default profile is now '${name}'.`,
   );
@@ -481,19 +485,21 @@ export async function profileRemove(
   context: CommandContext,
   name: string,
 ): Promise<void> {
+  const profile = context.config.profile(name);
+  if (!profile) throw new CliError(`Profile '${name}' does not exist`, EXIT_CONFIG);
+  const backend = await forProfile(context.store, name);
   context.config.removeProfile(name);
-  await context.store.delete(name);
-  await context.config.save();
+  await context.config.save(profile.credentialStore === null ? undefined : {store: backend, name, value: null});
   emit(
     context,
     "profile.remove",
-    { profile: name, currentProfile: context.config.currentProfile ?? null },
+    { name, removed: true, profile: name, currentProfile: context.config.currentProfile ?? null },
     {},
     () =>
       `Removed profile '${name}' and its stored secret key.` +
       (context.config.currentProfile
         ? ` Default profile is now '${context.config.currentProfile}'.`
-        : " No profiles remain."),
+        : " No default profile is selected."),
   );
 }
 
@@ -510,30 +516,44 @@ export function configPath(context: CommandContext): void {
 }
 
 /** Never includes credentials: only whether one is present. */
+export async function setLanguage(context: CommandContext, value: string): Promise<void> {
+  const language = parseLanguage(value);
+  context.config.language = language;
+  await context.config.save();
+  emit(context, "config.set", {key: "language", value: language}, {}, () => `Completion language: ${language}`);
+}
+
+export async function setCredentialStore(context: CommandContext, value: string, migrate: boolean): Promise<void> {
+  const kind = parseStoreKind(value);
+  if (kind === "file" && context.config.credentialStore !== "file") {
+    if (!isInteractive()) throw new CliError("Selecting a plaintext credential file requires confirmation in an interactive terminal", EXIT_CONFIG);
+    if (!await promptYesNo("Keep credentials in a private plaintext file?", false)) throw new CliError("Credential store change cancelled", EXIT_USAGE);
+  }
+  const migration = await context.config.changeStore(kind, migrate, storeKind(context.store), context.openStore);
+  emit(context, "config.set", {key: "credential-store", value: kind, credentialStore: kind, migrated: migration.moved, ...(migrate ? {migration} : {})}, {},
+    () => renderKeyValues([["credential store", kind], ["migrated", String(migration.moved)]]));
+}
+
 export async function configShow(context: CommandContext): Promise<void> {
-  const profiles = await Promise.all(
-    context.config.names().map(async (name) => {
-      const profile = context.config.profile(name);
-      return {
-        name,
-        host: profile?.host ?? "",
-        publicKey: profile?.publicKey ?? "",
-        hasSecret: Boolean(await context.store.get(name)),
-      };
-    }),
-  );
+  const profiles = context.config.names().map((name) => ({
+    name, ...context.config.profiles[name], current: name === context.config.currentProfile,
+  }));
   emit(
     context,
     "config.show",
     {
+      language: context.config.language,
       path: context.config.path,
+      current: context.config.currentProfile ?? null,
       currentProfile: context.config.currentProfile ?? null,
-      credentialStore: { id: context.store.id, systemBacked: context.store.systemBacked },
+      credentialStore: context.config.credentialStore ?? storeKind(context.store),
+      credentialStoreDetails: { id: context.store.id, systemBacked: context.store.systemBacked },
       profiles,
     },
     {},
     () => {
       const header = renderKeyValues([
+        ["language", context.config.language],
         ["path", context.config.path],
         ["current profile", context.config.currentProfile ?? "(none)"],
         [
@@ -543,12 +563,12 @@ export async function configShow(context: CommandContext): Promise<void> {
       ]);
       if (profiles.length === 0) return `${header}\nProfiles: (none)`;
       const table = renderTable(
-        ["current", "name", "host", "key"],
+        ["current", "name", "host", "public key"],
         profiles.map((profile) => [
           profile.name === context.config.currentProfile ? "*" : "",
           profile.name,
           profile.host,
-          profile.hasSecret ? "stored" : "missing",
+          profile.publicKey,
         ]),
       );
       return `${header}\nProfiles:\n${table}`;
@@ -588,9 +608,11 @@ export async function doctor(context: CommandContext): Promise<void> {
         context.environment,
         context.store,
       );
+      const source = connection.profile && connection.credentialSource === "profile"
+        ? (await forProfile(context.store, connection.profile)).id : connection.credentialSource;
       report.pass(
         CHECK_CREDENTIALS,
-        `public key present, secret key from ${connection.credentialSource} (${context.store.id})`,
+        `public key present, secret key from ${connection.credentialSource} (${source})`,
       );
     } catch (error) {
       report.fail(
@@ -641,10 +663,10 @@ export async function doctor(context: CommandContext): Promise<void> {
   for (const check of await maintenanceChecks(context.booleans.has("no-update-check"), context.timeoutMs)) report.append(check);
   const payload = report.toJSON();
   if (context.outputMode === "table") {
-    process.stdout.write(`${report.render()}\n`);
+    writeOutput(report.healthy ? context.outFile : undefined, `${report.render()}\n`);
     writeContext(connection?.profile);
   } else {
-    process.stdout.write(
+    writeOutput(report.healthy ? context.outFile : undefined,
       renderSuccess(context.outputMode, "doctor", payload, {
         profile: connection?.profile,
         host: connection?.host,

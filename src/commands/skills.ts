@@ -7,12 +7,14 @@
 //
 // Installation is idempotent and additive: managed files are overwritten,
 // anything else already in the target directory is left alone.
-import { mkdir, open, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { CliError, EXIT_LOCAL } from "../errors";
+import { CliError, EXIT_LOCAL, EXIT_USAGE } from "../errors";
+import { atomicWrite } from "../files";
 import { skillVersion } from "../maintenance";
 import packageJson from "../../package.json";
 
@@ -28,6 +30,8 @@ export function setEmbeddedSkills(files: Readonly<Record<string, string>> | unde
 }
 
 export interface StatusResult {
+  agent: Exclude<SkillTarget, "all">;
+  path: string;
   target: Exclude<SkillTarget, "all">;
   skill: string;
   directory: string;
@@ -41,6 +45,12 @@ export interface StatusResult {
 
 
 export interface InstallResult {
+  skill: string;
+  bundledVersion: string;
+  installedVersion: string;
+  status: "installed" | "updated" | "unchanged";
+  agent: Exclude<SkillTarget, "all">;
+  path: string;
   target: Exclude<SkillTarget, "all">;
   directory: string;
   /** Per-file outcome, so a rerun can be seen to have changed nothing. */
@@ -75,6 +85,15 @@ async function skillSourceDirectory(): Promise<string> {
     "The bundled skill is missing from this installation",
     EXIT_LOCAL,
   );
+}
+
+export async function bundledMarkdown(): Promise<string> {
+  if (embeddedSkills) {
+    const markdown = embeddedSkills["SKILL.md"];
+    if (!markdown) throw new CliError("The bundled skill is missing from this installation", EXIT_LOCAL);
+    return markdown;
+  }
+  return readFile(join(await skillSourceDirectory(), "SKILL.md"), "utf8");
 }
 
 async function bundledFiles(root: string): Promise<string[]> {
@@ -130,7 +149,7 @@ export function parseSkillTarget(value: string | undefined): SkillTarget {
   if (value === "all" || value === "codex" || value === "claude") return value;
   throw new CliError(
     `Unknown skill target: ${value} (expected all, codex or claude)`,
-    EXIT_LOCAL,
+    EXIT_USAGE,
   );
 }
 
@@ -140,35 +159,49 @@ export async function installSkills(
 ): Promise<InstallResult[]> {
   const contents = await skillContents();
 
+  const inspections = await inspectSkills(target, options);
+  for (const inspected of inspections) {
+    if (inspected.unreadableFiles.length) throw new CliError(
+      `Cannot install into ${inspected.directory}: unreadable or unsafe managed path ${inspected.unreadableFiles[0]}`, EXIT_LOCAL,
+    );
+  }
   const results: InstallResult[] = [];
-  for (const { target: name, directory } of targetDirectories(target, options)) {
-    const result: InstallResult = {
-      target: name,
-      directory,
-      installed: [],
-      updated: [],
-      unchanged: [],
-    };
+  for (const inspected of inspections) {
+    const {agent, directory, missingFiles, changedFiles} = inspected;
+    const installed = new Set(missingFiles);
+    const updated = new Set(changedFiles);
+    const unchanged: string[] = [];
     for (const [file, content] of contents) {
-      const destination = join(directory, ...file.split("/"));
-      let previous: string | undefined;
-      try {
-        previous = await readFile(destination, "utf8");
-      } catch {
-        previous = undefined;
-      }
-      if (previous === content) {
-        result.unchanged.push(file);
-        continue;
-      }
-      await mkdir(dirname(destination), { recursive: true });
-      await writeFile(destination, content);
-      if (previous === undefined) result.installed.push(file);
-      else result.updated.push(file);
+      if (!installed.has(file) && !updated.has(file)) { unchanged.push(file); continue; }
+      const path = join(directory, ...file.split("/"));
+      await assertManagedPath(directory, file);
+      atomicWrite(path, content);
     }
-    results.push(result);
+    const status = updated.size || (installed.size && unchanged.length) ? "updated" : installed.size ? "installed" : "unchanged";
+    results.push({
+      agent, target: agent, directory, path: directory, status,
+      skill: SKILL_NAME, bundledVersion: packageJson.version, installedVersion: packageJson.version,
+      installed: missingFiles, updated: changedFiles, unchanged,
+    });
   }
   return results;
+}
+
+async function assertManagedPath(directory: string, file: string): Promise<void> {
+  const parts = file.split("/");
+  if (parts.some(part => !part || part === "." || part === ".." || part.includes("\\"))) throw new CliError("Invalid bundled Skill path", EXIT_LOCAL);
+  const parent = dirname(directory);
+  const directories = basename(parent) === "skills" ? [dirname(parent), parent, directory] : [directory];
+  for (const part of parts.slice(0, -1)) directories.push(join(directories[directories.length - 1], part));
+  for (const parent of directories) {
+    try {
+      if (!(await lstat(parent)).isDirectory()) throw new CliError(`Unsafe Skill directory: ${parent}`, EXIT_LOCAL);
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  const path = join(directory, ...parts);
+  try {
+    if (!(await lstat(path)).isFile()) throw new CliError(`Unsafe Skill file: ${path}`, EXIT_LOCAL);
+  } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 }
 
 async function skillContents(): Promise<Map<string, string>> {
@@ -183,9 +216,9 @@ async function skillContents(): Promise<Map<string, string>> {
 }
 
 async function readForComparison(path: string, maximum: number): Promise<Buffer> {
-  if (!(await stat(path)).isFile()) throw new Error("not a regular file");
-  const file = await open(path, "r");
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
+    if (!(await file.stat()).isFile()) throw new Error("not a regular file");
     const bytes = Buffer.alloc(maximum);
     let length = 0;
     while (length < maximum) {
@@ -202,12 +235,13 @@ export async function inspectSkills(target: SkillTarget, options: InstallOptions
   const results: StatusResult[] = [];
   for (const {target: agent, directory} of targetDirectories(target, options)) {
     const result: StatusResult = {
-      target: agent, skill: SKILL_NAME, directory, status: "current", bundledVersion: packageJson.version,
+      target: agent, agent, path: directory, skill: SKILL_NAME, directory, status: "current", bundledVersion: packageJson.version,
       installedVersion: null, changedFiles: [], missingFiles: [], unreadableFiles: [],
     };
     for (const [relative, text] of contents) {
       const expected = Buffer.from(text);
       try {
+        await assertManagedPath(directory, relative);
         const actual = await readForComparison(join(directory, ...relative.split("/")), expected.length + 1);
         if (relative === "SKILL.md") result.installedVersion = skillVersion(actual.toString("utf8")) ?? null;
         if (!actual.equals(expected)) result.changedFiles.push(relative);

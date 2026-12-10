@@ -1,3 +1,6 @@
+import { atomicWrite } from "./files";
+import { CliError, EXIT_LOCAL } from "./errors";
+
 // Stable machine-readable output envelope.
 //
 // Successful JSON output is versioned so a consumer can pin the shape it parses
@@ -33,8 +36,7 @@ export interface SuccessEnvelope {
 
 export interface ErrorEnvelope {
   schemaVersion: string;
-  command: string;
-  error: { code: number; message: string };
+  error: { code: string; message: string };
 }
 
 /**
@@ -52,16 +54,9 @@ export function successEnvelope(
   return { schemaVersion: SCHEMA_VERSION, command, data, meta: compactMeta(meta) };
 }
 
-export function errorEnvelope(
-  command: string,
-  code: number,
-  message: string,
-): ErrorEnvelope {
-  return {
-    schemaVersion: SCHEMA_VERSION,
-    command,
-    error: { code, message },
-  };
+export function errorEnvelope(exitCode: number, message: string): ErrorEnvelope {
+  const codes = ["", "internal", "validation", "config", "network", "request_rejected", "local"];
+  return { schemaVersion: SCHEMA_VERSION, error: { code: codes[exitCode] ?? "internal", message } };
 }
 
 /** Drops absent fields so the envelope stays small and diffs stay readable. */
@@ -81,7 +76,7 @@ export function renderSuccess(
   data: unknown,
   meta: Meta = {},
 ): string {
-  if (mode === "raw") return renderPayload(data);
+  if (mode === "raw") return JSON.stringify(data ?? null) + "\n";
   if (mode === "json") {
     return `${JSON.stringify(successEnvelope(command, data, meta))}\n`;
   }
@@ -100,5 +95,18 @@ function renderPayload(data: unknown): string {
 export function writeWarnings(warnings: string[]): void {
   for (const warning of warnings) {
     process.stderr.write(`warning: ${warning}\n`);
+  }
+}
+
+
+export function writeOutput(path: string | undefined, content: string): void {
+  if (path === undefined) {
+    process.stdout.write(content);
+    return;
+  }
+  try {
+    atomicWrite(path, content);
+  } catch (error) {
+    throw new CliError(`Cannot write --out-file ${path}: ${error instanceof Error ? error.message : String(error)}`, EXIT_LOCAL);
   }
 }

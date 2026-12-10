@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -98,6 +98,7 @@ describe("skill installation", () => {
     const directory = await scratch();
     try {
       const first = (await installSkills("claude", { claudeDirectory: directory }))[0];
+      expect(first).toMatchObject({skill: "langfuse", bundledVersion: packageJson.version, installedVersion: packageJson.version});
       expect(first.installed.length).toBeGreaterThan(0);
       expect(first.updated).toEqual([]);
       expect(first.unchanged).toEqual([]);
@@ -109,6 +110,7 @@ describe("skill installation", () => {
 
       await writeFile(join(directory, "SKILL.md"), "stale content");
       const third = (await installSkills("claude", { claudeDirectory: directory }))[0];
+      expect(third).toMatchObject({skill: "langfuse", bundledVersion: packageJson.version, installedVersion: packageJson.version});
       expect(third.updated).toEqual(["SKILL.md"]);
       expect(third.installed).toEqual([]);
     } finally {
@@ -169,4 +171,53 @@ describe("skill installation", () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+});
+
+test.each(["codex", "claude"] as const)("protects %s Skill directories, nested references and non-regular files", async agent => {
+  const root = await scratch();
+  const directory = join(root, agent, "skills", "langfuse");
+  const outside = join(root, "outside");
+  const options = {codexDirectory: directory, claudeDirectory: directory};
+  try {
+    await mkdir(outside);
+    await writeFile(join(outside, "proof"), "untouched");
+    await mkdir(join(root, agent, "skills"), {recursive: true});
+    await symlink(outside, directory, "dir");
+    expect((await inspectSkills(agent, options))[0].status).toBe("unreadable");
+    await expect(installSkills(agent, options)).rejects.toThrow("unsafe");
+    await rm(directory);
+    await installSkills(agent, options);
+    const ref = join(directory, "references");
+    await rm(ref, {recursive: true});
+    await symlink(outside, ref, "dir");
+    expect((await inspectSkills(agent, options))[0].unreadableFiles).toContain("references/cli.md");
+    await expect(installSkills(agent, options)).rejects.toThrow("unsafe");
+    expect(await readdir(outside)).toEqual(["proof"]);
+    await rm(ref);
+    await mkdir(ref);
+    const leaf = join(ref, "cli.md");
+    await symlink(join(outside, "proof"), leaf);
+    await expect(installSkills(agent, options)).rejects.toThrow("unsafe");
+    expect(await readFile(join(outside, "proof"), "utf8")).toBe("untouched");
+    await rm(leaf);
+    if (process.platform !== "win32") {
+      expect(Bun.spawnSync(["mkfifo", leaf]).exitCode).toBe(0);
+      expect((await inspectSkills(agent, options))[0].status).toBe("unreadable");
+      await expect(installSkills(agent, options)).rejects.toThrow("unsafe");
+      await rm(leaf);
+    }
+    await mkdir(leaf);
+    expect((await inspectSkills(agent, options))[0].status).toBe("unreadable");
+    await rm(leaf, {recursive: true});
+    await writeFile(join(ref, "extra.md"), "unmanaged");
+    await writeFile(join(directory, "SKILL.md"), "old");
+    const changed = (await inspectSkills(agent, options))[0];
+    expect(changed.status).toBe("different");
+    expect(changed.missingFiles.length).toBeGreaterThan(1);
+    expect(changed.changedFiles).toEqual(["SKILL.md"]);
+    expect((await installSkills(agent, options))[0].status).toBe("updated");
+    expect((await inspectSkills(agent, options))[0].status).toBe("current");
+    expect((await installSkills(agent, options))[0].status).toBe("unchanged");
+    expect(await readFile(join(ref, "extra.md"), "utf8")).toBe("unmanaged");
+  } finally { await rm(root, {recursive: true, force: true}); }
 });

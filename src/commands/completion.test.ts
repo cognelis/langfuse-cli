@@ -64,7 +64,7 @@ describe("shell selection", () => {
 
   test("rejects an unknown or missing shell with usage", () => {
     expect(() => parseCompletionShell("nushell")).toThrow(CliError);
-    expect(() => parseCompletionShell(undefined)).toThrow("completion <zsh|bash|fish>");
+    expect(() => parseCompletionShell(undefined)).toThrow("completion <zsh|bash|fish|powershell|elvish>");
   });
 });
 
@@ -76,6 +76,7 @@ describe("generated scripts", () => {
     const script = renderCompletionScript("zsh");
     expect(script).toContain("#compdef langfuse-cli");
     expect(script).toContain("_langfuse-cli() {");
+    expect(script).toContain('if [[ "$funcstack[1]" == _langfuse-cli ]]');
     expect(script).toContain("compdef _langfuse-cli langfuse-cli");
     expect(script).not.toContain("_langfuse_cli");
   });
@@ -187,15 +188,16 @@ describe("candidates", () => {
   });
 
   test("profile list takes no further positional", async () => {
-    expect(await values(["profile", "list"])).toEqual([]);
+    expect(await values(["profile", "list"])).toContain("--output");
   });
 
   test("subcommand groups complete their actions", async () => {
-    expect((await values(["auth"])).sort()).toEqual(["check", "login", "logout"]);
-    expect((await values(["config"])).sort()).toEqual(["path", "show"]);
-    expect(await values(["skills"])).toEqual(["install", "status"]);
+    expect((await values(["auth"])).sort()).toEqual(["check", "login", "logout", "status"]);
+    expect((await values(["config"])).sort()).toEqual(["path", "set", "show", "use"]);
+    expect(await values(["skills"])).toEqual(["show", "install", "status"]);
+    expect(await values(["skill"])).toEqual(await values(["skills"]));
     expect(await values(["skills", "status"])).toContain("--target");
-    expect((await values(["completion"])).sort()).toEqual(["bash", "fish", "zsh"]);
+    expect((await values(["completion"])).sort()).toEqual([...COMPLETION_SHELLS].sort());
   });
 
   test("--target completes the skill install targets", async () => {
@@ -287,4 +289,27 @@ describe.skipIf(!contractsLoaded)("api candidates come from the bundled contract
     expect(withFlags).toContain("list");
     expect(withFlags).toContain("get");
   });
+});
+
+test.skipIf(!Bun.which("bash"))("registered Bash function completes skill show", () => {
+  const script = renderCompletionScript("bash") + `
+langfuse-cli() { printf 'show\\tMarkdown\\tcommand\\nstatus\\tInspect\\tcommand\\n:4\\n'; }
+read -r _ _ handler _ <<< "$(complete -p langfuse-cli)"
+COMP_WORDS=(langfuse-cli skill sh)
+COMP_CWORD=2
+"$handler" || exit 1
+[[ "\${#COMPREPLY[@]}" == 1 && "\${COMPREPLY[0]}" == show ]]
+`;
+  expect(Bun.spawnSync(["bash", "-c", script]).exitCode).toBe(0);
+});
+
+test("completion language changes descriptions and preserves candidate tokens", async () => {
+  const config = configWithProfiles();
+  expect(config.language).toBe("en");
+  const english = await complete([], { config });
+  config.language = "zh";
+  const chinese = await complete([], { config });
+  expect(chinese.map(i => i.value)).toEqual(english.map(i => i.value));
+  expect(chinese.find(i => i.value === "doctor")?.description).toBe("检查连接状态");
+  expect((await complete(["--profile"], { config }))[0].description).toBe("https://prod.example.com");
 });

@@ -27,7 +27,7 @@ interface ReadOptions {
 function readKeypresses(prompt: string, options: ReadOptions): Promise<string> {
   return new Promise((resolve, reject) => {
     const input = process.stdin;
-    const output = process.stdout;
+    const output = process.stderr;
     let value = "";
     const wasRaw = input.isRaw ?? false;
 
@@ -77,10 +77,10 @@ function readKeypresses(prompt: string, options: ReadOptions): Promise<string> {
       }
     };
 
-    output.write(prompt);
-    input.resume();
     input.setRawMode?.(true);
     input.on("data", onData);
+    input.resume();
+    output.write(prompt);
   });
 }
 
