@@ -641,3 +641,9 @@ langfuse-cli --api-version 4.16.0 api prompts list --out-file result.json
 ```
 
 For Tab completion, see [Shell completion](#shell-completion).
+
+## License
+
+The project's original code and documentation are available under the [MIT License](LICENSE). Upstream code and third-party components retain their original licenses and copyright notices.
+
+The fork retains the upstream Langfuse GmbH copyright and MIT terms. The Skill includes the original notices. See [third-party notices](plugins/langfuse-cli/skills/langfuse/THIRD_PARTY_NOTICES.md).

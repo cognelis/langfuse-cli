@@ -422,3 +422,9 @@ langfuse-cli --api-version 4.16.0 api prompts list --out-file result.json
 ```
 
 Tab 补全配置见[Shell 补全](#shell-补全)。
+
+## 许可证
+
+本项目的原创代码和文档采用 [MIT 许可证](LICENSE)。上游代码及第三方组件保留各自原有的许可和版权声明。
+
+本项目保留上游 Langfuse GmbH 的版权和 MIT 许可条款，原始声明随 Skill 一同安装。详见[第三方许可声明](plugins/langfuse-cli/skills/langfuse/THIRD_PARTY_NOTICES.md)。

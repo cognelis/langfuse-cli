@@ -41,6 +41,18 @@ async function readJson(path: string): Promise<Record<string, unknown>> {
 
 const manifest = await readJson("package.json");
 const version = String(manifest.version ?? "");
+const license = await readFile(resolve(root, "LICENSE"), "utf8");
+const notices = await readFile(
+  resolve(root, "plugins/langfuse-cli/skills/langfuse/THIRD_PARTY_NOTICES.md"),
+  "utf8",
+);
+const upstream = "Copyright (c) 2023-2026 Langfuse GmbH";
+if (manifest.license !== "MIT" || !license.startsWith("MIT License") || !license.includes(upstream)) {
+  problems.push("The MIT license must retain the Langfuse copyright");
+}
+if (!notices.includes(upstream) || !notices.includes("All third party components")) {
+  problems.push("The bundled Skill must retain the upstream license and third-party terms");
+}
 
 if (!SEMVER.test(version)) {
   problems.push(
@@ -74,7 +86,11 @@ if (binaries.length !== 1 || binaries[0] !== "langfuse-cli") {
 }
 
 for (const entry of VERSIONED.slice(1)) {
-  const declared = entry.read(await readJson(entry.path));
+  const doc = await readJson(entry.path);
+  if (entry.path.endsWith("/plugin.json") && doc.license !== "MIT") {
+    problems.push(entry.path + " must declare MIT");
+  }
+  const declared = entry.read(doc);
   if (declared !== version) {
     problems.push(
       `${entry.path} declares ${declared ?? "no version"}, expected ${version}`,
@@ -84,6 +100,7 @@ for (const entry of VERSIONED.slice(1)) {
 
 const skill = await readFile(resolve(root, "plugins/langfuse-cli/skills/langfuse/SKILL.md"), "utf8");
 const skillHeader = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(skill)?.[1];
+if (!/^license: MIT$/m.test(skillHeader ?? "")) problems.push("The bundled Skill must declare MIT");
 const skillVersions = [...(skillHeader ?? "").matchAll(/^  cli-version: (.+)$/gm)];
 if (skillVersions.length !== 1 || skillVersions[0][1] !== version) problems.push("The bundled Skill must carry the product version");
 

@@ -18,8 +18,9 @@ allowed-tools: >-
   Bash(langfuse-cli profile show*)
   Bash(langfuse-cli config show*)
   Bash(langfuse-cli config path*)
+license: MIT
 metadata:
-  cli-version: 4.1.0
+  cli-version: 4.1.1
 ---
 
 # Langfuse

@@ -208,14 +208,14 @@ jobs:
           set -euo pipefail
           if DRAFT=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
             if [ "$DRAFT" = "true" ]; then
-              gh release upload "$TAG" dist/release/langfuse-cli-* dist/release/checksums.txt dist/release/LICENSE --clobber
+              gh release upload "$TAG" dist/release/langfuse-cli-* dist/release/checksums.txt dist/release/LICENSE dist/release/THIRD_PARTY_NOTICES.md --clobber
               gh release edit "$TAG" --draft=false --notes-file dist/release/notes.md
             else
               echo "::notice::$TAG is already published; its assets were left untouched"
             fi
           else
             gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes-file dist/release/notes.md
-            gh release upload "$TAG" dist/release/langfuse-cli-* dist/release/checksums.txt dist/release/LICENSE
+            gh release upload "$TAG" dist/release/langfuse-cli-* dist/release/checksums.txt dist/release/LICENSE dist/release/THIRD_PARTY_NOTICES.md
             gh release edit "$TAG" --draft=false
           fi
 
@@ -276,6 +276,8 @@ jobs:
             bin/langfuse-cli.mjs \
             dist/cli.js \
             dist/contracts/catalog.json \
+            LICENSE \
+            dist/skills/langfuse/THIRD_PARTY_NOTICES.md \
             dist/skills/langfuse/SKILL.md
           do
             if ! grep -qx "$required" /tmp/tarball-files.txt; then

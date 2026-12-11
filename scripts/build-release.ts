@@ -11,8 +11,8 @@
 // `assemble` collects those manifests on one runner, re-hashes every binary and
 // fails unless all of them describe the same product version — a stale artifact
 // from an earlier run therefore cannot slip into a release. It then writes
-// checksums.txt, LICENSE and notes.md beside the binaries, which is exactly the
-// set `gh release upload` publishes.
+// checksums.txt, LICENSE, THIRD_PARTY_NOTICES.md and notes.md beside the binaries.
+// The release job uses notes.md for the description and uploads the other files.
 //
 // Nothing here tags, pushes or publishes. The npm package is built separately
 // by scripts/build.ts and never contains these executables.
@@ -183,6 +183,11 @@ function smokeTest(binary: string, version: string, sandbox: string): void {
   }
   const installed = run(["skills", "install", "--target", "claude", "--json"]);
   if (installed.status !== 0) fail("`skills install` could not deploy the embedded Skill");
+  const notice = "THIRD_PARTY_NOTICES.md";
+  const installedNotice = readFileSync(join(sandbox, ".claude", "skills", "langfuse", notice));
+  if (!installedNotice.equals(readFileSync(resolve(root, "plugins/langfuse-cli/skills/langfuse", notice)))) {
+    fail("the standalone Skill must preserve the upstream notices");
+  }
   const checked = run(["skills", "status", "--target", "claude", "--json"]);
   if (checked.status !== 0 || JSON.parse(checked.stdout).data[0]?.status !== "current") {
     fail("the installed standalone Skill does not match the embedded files");
@@ -323,6 +328,10 @@ async function assemble(input: string, output: string): Promise<void> {
     "utf8",
   );
   await Bun.write(join(output, "LICENSE"), Bun.file(resolve(root, "LICENSE")));
+  await Bun.write(
+    join(output, "THIRD_PARTY_NOTICES.md"),
+    Bun.file(resolve(root, "plugins/langfuse-cli/skills/langfuse/THIRD_PARTY_NOTICES.md")),
+  );
 
   const download = `https://github.com/${slug}/releases/download/v${version}`;
   await writeFile(

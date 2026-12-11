@@ -36,6 +36,9 @@ describe("skill installation", () => {
       expect(await Bun.file(join(options.claudeDirectory, "SKILL.md")).exists()).toBe(false);
       await installSkills("claude", options);
       expect((await inspectSkills("claude", options))[0].status).toBe("current");
+      const notices = await readFile(join(options.claudeDirectory, "THIRD_PARTY_NOTICES.md"), "utf8");
+      expect(notices).toContain("Copyright (c) 2023-2026 Langfuse GmbH");
+      expect(notices).toContain("All third party components");
       const path = join(options.claudeDirectory, "SKILL.md");
       const edited = await readFile(path, "utf8") + "\nCustom notes.\n";
       await writeFile(path, edited);

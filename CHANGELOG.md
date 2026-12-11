@@ -10,6 +10,12 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+## [4.1.1] - 2026-12-11
+
+### Changed
+
+- Use a standard MIT license file and retain the original Langfuse copyright, permission notice and third-party terms in the Skill, npm package and native releases.
+
 ## [4.1.0] - 2026-12-11
 
 ### Added

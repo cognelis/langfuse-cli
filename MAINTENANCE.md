@@ -195,7 +195,7 @@ gating the next:
 | --- | --- |
 | `validate` | Re-runs every gate, and fails unless the tag matches `package.json` and `repository.url` names the repository the workflow is running in |
 | `binaries` | Six parallel jobs, one per platform, each building **and starting** its own standalone executable |
-| `release` | Re-hashes every artifact, then publishes the GitHub release with the binaries, `checksums.txt`, `LICENSE` and the changelog section |
+| `release` | Re-hashes every artifact, then publishes the GitHub release with the binaries, `checksums.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.md` and the changelog section |
 | `npm` | Verifies the packed tarball and publishes through **npm trusted publishing (OIDC)** |
 
 The tarball check confirms the package carries the CLI, the API contracts and
@@ -224,7 +224,7 @@ SHA-256 beside the executable.
 
 `assemble` re-hashes every binary against the manifest its own runner wrote, so
 an artifact left over from a different run or a different version cannot reach
-a release. It writes `checksums.txt`, copies `LICENSE`, and renders `notes.md`
+a release. It writes `checksums.txt`, copies `LICENSE` and `THIRD_PARTY_NOTICES.md`, and renders `notes.md`
 from the changelog section for the current version plus install instructions.
 
 Assets are named `langfuse-cli-<os>-<arch>`, using `amd64` rather than `x64`
