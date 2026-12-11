@@ -209,7 +209,10 @@ function smokeTest(binary: string, version: string, sandbox: string): void {
   const savedPlan = run(["--dry-run", "--api-version", "4.16.0", "--out-file", planPath, "api", "prompts", "list", "--all=false"]);
   if (savedPlan.status !== 0 || savedPlan.stdout !== "") fail("saving an offline plan failed");
   const saved = JSON.parse(readFileSync(planPath, "utf8"));
-  if (saved.executed !== false || saved.method !== "GET" || saved.headers.authorization !== undefined) {
+  if (saved.schemaVersion !== "1" || saved.command !== "api.plan") {
+    fail("saved plan must use the versioned api.plan envelope");
+  }
+  if (saved.data?.executed !== false || saved.data.method !== "GET" || saved.data.headers.authorization !== undefined) {
     fail("saved plan must be unexecuted and omit authentication");
   }
   const ambiguous = run(["--api-version", "4.16.0", "--dry-run", "api", "prompts", "create", "--body-json", "{}", "--body-json", "null"]);
