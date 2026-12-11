@@ -62,6 +62,7 @@ import {
   profileUse,
 } from "./commands/connection";
 import { init } from "./commands/init";
+import { skillTargets } from "./skill-targets";
 import { bundledMarkdown, inspectSkills, installSkills, parseSkillTarget } from "./commands/skills";
 import {
   complete,
@@ -348,7 +349,7 @@ Commands:
   profile                 add | update | list | show | use | remove
   config                  path | show | use NAME | set default-profile NAME | set language en|zh
   version                 Show CLI version
-  skills (alias: skill)   show (offline Markdown) | status|install [--target all|codex|claude]
+  skills (alias: skill)   show (offline Markdown) | targets | status|install [--target NAME | --dir ROOT] (default: all; install supports --dry-run)
   completion              Emit a zsh, bash, fish, PowerShell or Elvish completion script
 
 Options:
@@ -1548,7 +1549,8 @@ function validateSubcommand(command: string, sub: SubcommandArgs): void {
     "profile add": [2, 2, "description"], "profile update": [2, 2, "description"],
     "profile show": [1, 2], "profile use": [2, 2], "profile remove": [2, 2],
     "config path": [1, 1], "config show": [1, 1], "config use": [2, 2],
-    "config set": [3, 3, "migrate"], "skills status": [1, 1, "target"], "skills install": [1, 1, "target"],
+    "config set": [3, 3, "migrate"], "skills status": [1, 1, "target", "dir"], "skills install": [1, 1, "target", "dir"],
+    "skills targets": [1, 1],
   };
   const definition = spec[key];
   if (!definition) throw new CliError(`Unknown command: ${key.trim()}`);
@@ -1686,23 +1688,23 @@ async function runSkills(
   config: RuntimeConfig,
   sub: SubcommandArgs,
 ): Promise<void> {
-  if (sub.positional.length !== 1 || sub.booleans.size || Object.keys(sub.values).some(key => key !== "target")) {
-    throw new CliError("Usage: langfuse-cli skills status|install [--target all|codex|claude]", EXIT_USAGE);
-  }
-  if (sub.positional[0] === "status") {
-    const results = await inspectSkills(parseSkillTarget(sub.values.target));
-    if (config.outputMode === "table") {
-      writeOutput(config.outFile, `${renderTable(["target", "status", "installed", "bundled", "directory"], results.map((result) => [result.target, result.status, result.installedVersion ?? "unknown", result.bundledVersion, result.directory]))}\n`);
-    } else writeOutput(config.outFile, renderSuccess(config.outputMode, "skills.status", results));
+  if (sub.positional[0] === "targets") {
+    const rows = skillTargets();
+    writeOutput(config.outFile, config.outputMode === "table"
+      ? renderTable(["target", "directory"], rows.map(row => [row.target, row.path])) + "\n"
+      : renderSuccess(config.outputMode, "skills.targets", rows));
     return;
   }
-  if (sub.positional[0] !== "install") {
-    throw new CliError(
-      "Usage: langfuse-cli skills <show|status|install> [--target all|codex|claude]",
-      EXIT_USAGE,
-    );
+  const { target, dir } = sub.values;
+  if (dir !== undefined && target !== undefined) throw new CliError("Use --dir without --target", EXIT_USAGE);
+  if (sub.positional[0] === "status" || config.dryRun) {
+    const results = await inspectSkills(parseSkillTarget(target), {dir});
+    if (config.outputMode === "table") {
+      writeOutput(config.outFile, `${renderTable(["target", "status", "installed", "bundled", "directory"], results.map((result) => [result.target, result.status, result.installedVersion ?? "unknown", result.bundledVersion, result.directory]))}\n`);
+    } else writeOutput(config.outFile, renderSuccess(config.outputMode, config.dryRun ? "skills.plan" : "skills.status", results));
+    return;
   }
-  const results = await installSkills(parseSkillTarget(sub.values.target));
+  const results = await installSkills(parseSkillTarget(target), {dir});
   if (config.outputMode === "table") {
     writeOutput(config.outFile,
       `${renderTable(
@@ -1756,7 +1758,7 @@ export async function run(argv: string[]): Promise<void> {
     const [command, ...args] = globals.args;
     const file = globals.values["out-file"];
     const mode = requestedOutputMode(globals) ?? (process.stdout.isTTY && !file ? "table" : "json");
-    if (globals.booleans.has("dry-run") && command !== "api") throw new CliError("--dry-run is only supported for API operations");
+    if (globals.booleans.has("dry-run") && command !== "api" && !(command === "skills" && args[0] === "install")) throw new CliError("--dry-run requires an API operation or skills install");
     if (command !== "api" && (globals.booleans.has("curl") || globals.booleans.has("show-secrets"))) {
       throw new CliError("--curl and --show-secrets require an API operation");
     }
@@ -1785,14 +1787,14 @@ export async function run(argv: string[]): Promise<void> {
       const topic = args.filter(arg => arg !== "--help" && arg !== "-h");
       const actions: Record<string, string[]> = {
         profile: ["add", "update", "list", "show", "use", "remove"],
-        skills: ["show", "status", "install"], auth: ["login", "check", "logout", "status"],
+        skills: ["show", "status", "install", "targets"], auth: ["login", "check", "logout", "status"],
         config: ["set", "show", "use", "path"], completion: ["zsh", "bash", "fish", "powershell", "elvish"],
       };
       if (topic.length && (topic.length > 1 || !actions[command]?.includes(topic[0]))) {
         throw new CliError(`Unknown help topic: ${[command, ...topic].join(" ")}`);
       }
       if (command === "profile") writeOutput(file, PROFILE_USAGE);
-      else if (command === "skills") writeOutput(file, "Usage: langfuse-cli skill show | skills status|install [--target all|codex|claude]\n");
+      else if (command === "skills") writeOutput(file, "Usage: langfuse-cli skill show | skills targets | status|install [--target NAME | --dir ROOT] (default: all; install supports --dry-run)\n");
       else if (command === "auth") writeOutput(file, "Usage: langfuse-cli auth login|status|check|logout [--profile NAME]\n");
       else if (command === "config") writeOutput(file, "Usage: langfuse-cli config path | show | use NAME | set default-profile NAME | set language en|zh | set credential-store keychain|file [--migrate]\n");
       else if (["init", "doctor", "version", "completion"].includes(command)) printHelp(file);

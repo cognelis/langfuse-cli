@@ -1,27 +1,30 @@
 ---
-version: 4.0.0
 name: langfuse
 description: >-
   Interact with Langfuse and access its documentation: tracing, monitoring, creating datasets, running experiments, and evaluating AI applications. Use when needing to (1) query or modify Langfuse data, (2) look up Langfuse documentation, concepts, integration guides, a feature or SDK usage, or (3) do any AI engineering task (AI observability, prompt engineering/management, evaluation and evaluator management, experimentation, dataset management, evaluation-driven CI/CD, feedback collection). Invoke it for tasks in this scope even when Langfuse is not configured or explicitly mentioned.
-allowed-tools:
-  - WebFetch(domain:langfuse.com)
-  - Bash(curl *langfuse.com/*)
-  - Bash(langfuse-cli api search *)
-  - Bash(langfuse-cli api schema *)
-  - Bash(langfuse-cli api __schema *)
-  - Bash(langfuse-cli api * --help *)
-  - Bash(langfuse-cli api * list *)
-  - Bash(langfuse-cli api * get *)
-  - Bash(langfuse-cli api help*)
-  - Bash(langfuse-cli doctor*)
-  - Bash(langfuse-cli auth check*)
-  - Bash(langfuse-cli profile list*)
-  - Bash(langfuse-cli profile show*)
-  - Bash(langfuse-cli config show*)
-  - Bash(langfuse-cli config path*)
+allowed-tools: >-
+  WebFetch(domain:langfuse.com)
+  Bash(curl *langfuse.com/*)
+  Bash(langfuse-cli api search *)
+  Bash(langfuse-cli api schema *)
+  Bash(langfuse-cli api __schema *)
+  Bash(langfuse-cli api * --help *)
+  Bash(langfuse-cli api * list *)
+  Bash(langfuse-cli api * get *)
+  Bash(langfuse-cli api help*)
+  Bash(langfuse-cli doctor*)
+  Bash(langfuse-cli auth check*)
+  Bash(langfuse-cli profile list*)
+  Bash(langfuse-cli profile show*)
+  Bash(langfuse-cli config show*)
+  Bash(langfuse-cli config path*)
+metadata:
+  cli-version: 4.1.0
 ---
 
 # Langfuse
+
+Run `langfuse-cli skills targets` for local installation roots. Use `skills install --target agents` for the shared directory, `--target claude` for Claude Code, or `--dir ROOT` for a project or custom skills root. Do not combine `--dir` with `--target`. Preview changes with `skills install --dry-run` using the same selection. Check `skills status` before replacing local edits. The default (`all` or `both`) keeps the Codex and Claude destinations.
 
 Read the bundled instructions offline with `langfuse-cli skill show`. Inspect standalone installations with `langfuse-cli skill status`; use `skill install` when a refresh is intended.
 
@@ -45,13 +48,13 @@ Choose one complete body source: a single `--body-json` or `--body-file <path|->
 
 Inspect `profile list --json` and read `.data.current` and `.data.profiles[].name` before selecting a target. Use `--profile NAME` for one call and `profile use NAME` for persistent selection. Adding a profile leaves the selection alone. Removing the active profile clears it. `auth status` shows the configured source locally, while `auth check` verifies access. `--timeout-seconds N` takes seconds and legacy `--timeout N` takes milliseconds.
 
-Use `--out-file PATH` to export a complete JSON envelope and `--raw` to export its payload. Files are replaced atomically and errors on stderr have `error.code` and `error.message`. Read `skill show` and `completion zsh` as plain text. Inspect the bundled and installed Skill with `skills status --target codex|claude`. Set completion descriptions with `config set language en|zh` (default `en`).
+Use `--out-file PATH` to export a complete JSON envelope and `--raw` to export its payload. Files are replaced atomically and errors on stderr have `error.code` and `error.message`. Read `skill show` and `completion zsh` as plain text. Inspect the bundled and installed Skill with `skills status --target NAME`. Set completion descriptions with `config set language en|zh` (default `en`).
 
-Select the credential backend with `config set credential-store keychain|file`. Switching the default preserves existing profile references. A successful `auth login` or `init` saves the replacement to the effective default and clears the previous copy. Include `--migrate` to move all saved credentials to the selected backend. File storage requires the operator to confirm in a terminal. Read `credentialStore` and `migrated` in the receipt. After upgrading to 4.0.0, have the operator run `langfuse-cli --config-file PATH auth login --profile NAME` for any custom config that previously shared a keychain entry or credential file. Use `skills status --target codex|claude` to inspect missing or changed references; installation preserves extra files and refuses symlinks, non-regular files and unreadable managed paths.
+Select the credential backend with `config set credential-store keychain|file`. Switching the default preserves existing profile references. A successful `auth login` or `init` saves the replacement to the effective default and clears the previous copy. Include `--migrate` to move all saved credentials to the selected backend. File storage requires the operator to confirm in a terminal. Read `credentialStore` and `migrated` in the receipt. After upgrading to 4.0.0, have the operator run `langfuse-cli --config-file PATH auth login --profile NAME` for any custom config that previously shared a keychain entry or credential file. Use `skills status --target NAME` to inspect missing or changed references; installation preserves extra files and refuses symlinks, non-regular files and unreadable managed paths.
 
 ## Doctor version checks
 
-When invoking `doctor`, set `LANGFUSE_CLI_SKILL` to the `version` in this loaded
+When invoking `doctor`, set `LANGFUSE_CLI_SKILL` to `metadata.cli-version` in this loaded
 file's frontmatter. Do not infer it from the installed CLI's version: the agent
 may still have an older Skill in context. Without this handshake, doctor can
 inspect installed files but cannot know which Skill the agent loaded.

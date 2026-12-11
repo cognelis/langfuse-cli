@@ -194,18 +194,18 @@ describe("candidates", () => {
   test("subcommand groups complete their actions", async () => {
     expect((await values(["auth"])).sort()).toEqual(["check", "login", "logout", "status"]);
     expect((await values(["config"])).sort()).toEqual(["path", "set", "show", "use"]);
-    expect(await values(["skills"])).toEqual(["show", "install", "status"]);
+    expect(await values(["skills"])).toEqual(["targets", "show", "install", "status"]);
     expect(await values(["skill"])).toEqual(await values(["skills"]));
     expect(await values(["skills", "status"])).toContain("--target");
     expect((await values(["completion"])).sort()).toEqual([...COMPLETION_SHELLS].sort());
   });
 
   test("--target completes the skill install targets", async () => {
-    expect(await values(["skills", "install", "--target"])).toEqual([
-      "all",
-      "codex",
-      "claude",
-    ]);
+    const choices = await values(["skills", "install", "--target"]);
+    for (const target of ["all", "both", "agents", "codex", "claude", "copilot", "trae-cn"]) {
+      expect(choices).toContain(target);
+    }
+    expect(await values(["skills", "status"])).toContain("--dir");
   });
 
   test("auth login offers the stdin path, never a secret flag", async () => {

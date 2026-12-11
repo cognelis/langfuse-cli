@@ -65,9 +65,9 @@ export function skillVersion(text: string): string | undefined {
   let found: string | undefined;
   for (const line of lines) {
     if (line.trim() === "---") return found;
-    if (line.startsWith("version:")) {
+    if (/^(?:version|  cli-version):/.test(line)) {
       if (found !== undefined) return;
-      const raw = line.slice(8).replace(/[ \t]+#.*$/, "").trim();
+      const raw = line.slice(line.indexOf(":") + 1).replace(/[ \t]+#.*$/, "").trim();
       const value = /^(['"])(.*)\1$/.exec(raw)?.[2] ?? raw;
       if (!version(value)) return;
       found = value.replace(/^v/, "");

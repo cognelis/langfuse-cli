@@ -10,6 +10,7 @@
 // Completion must never touch the network: a TAB keypress cannot wait on an
 // HTTP round trip, so version detection falls back to the newest bundled
 // contract instead of probing the server.
+import { skillTargetLabel, skillTargetNames } from "../skill-targets";
 import type { Config } from "../config";
 import { CliError, EXIT_USAGE } from "../errors";
 import { loadApiContract, loadContractCatalog } from "../contracts/loader";
@@ -93,7 +94,7 @@ const SUBCOMMANDS: Record<string, CompletionItem[]> = {
     command("path", "Show the configuration file path"),
     command("show", "Show configuration"),
   ],
-  skills: [command("show", "Show the bundled Skill"), command("install", "Install or update Skills"), command("status", "Check installed Skill files")],
+  skills: [command("targets", "List Skill targets and directories"), command("show", "Show the bundled Skill"), command("install", "Install or update Skills"), command("status", "Check installed Skill files")],
   completion: COMPLETION_SHELLS.map((shell) =>
     literal(shell, `Generate a ${shell} completion script`),
   ),
@@ -245,12 +246,9 @@ async function candidates(words: string[], deps: CompletionDeps): Promise<Comple
       .map((name) => literal(name, deps.config.profile(name)?.host ?? ""));
   }
   if (previous === "--target") {
-    return [
-      literal("all", "Codex and Claude Code"),
-      literal("codex", "Codex only"),
-      literal("claude", "Claude Code only"),
-    ];
+    return skillTargetNames.map(name => literal(name, skillTargetLabel(name)[0]));
   }
+  if (previous === "--dir") return [];
   if (previous === "--output") {
     return [
       literal("auto", "Choose automatically"),
@@ -341,7 +339,8 @@ async function candidates(words: string[], deps: CompletionDeps): Promise<Comple
         .map((name) => literal(name, deps.config.profile(name)?.host ?? ""));
     }
     if (head === "skills" && (second === "install" || second === "status")) {
-      return [option("--target", "Select an agent"), ...LOCAL_FLAGS];
+      return [option("--target", "Select an agent"), option("--dir", "Choose a skills root directory"),
+        ...(second === "install" ? [option("--dry-run", "Preview without executing")] : []), ...LOCAL_FLAGS];
     }
     if (head === "auth" && second === "login") {
       return [
@@ -412,6 +411,7 @@ _langfuse-cli() {
     compset -P '*='
   fi
   case "$prior[-1]" in
+    --dir) _files -/; return ;;
     --out-file|--config-file|--body-file|--env) _files; return ;;
   esac
   output="$(command langfuse-cli __complete "\${prior[@]}" 2>/dev/null)" || return 1

@@ -67,7 +67,7 @@ export async function init(context: CommandContext): Promise<void> {
     if (action !== "edit" && action !== "retry") throw new CliError("Expected retry, edit or cancel", EXIT_USAGE);
     edit = action === "edit";
   }
-  const selection = await promptLine("Install the Langfuse Skill for all, codex, claude or skip", "all");
+  const selection = await promptLine("Install the Langfuse Skill for all (shared and Claude), agents, codex, claude, another name from skills targets or skip", "all");
   const target = selection === "skip" ? undefined : parseSkillTarget(selection);
   if (existing) context.config.updateProfile(name, { host, publicKey });
   else context.config.addProfile(name, host, publicKey);

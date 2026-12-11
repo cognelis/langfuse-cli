@@ -2023,3 +2023,28 @@ if (args[0] === 'find-generic-password') {
     expect(runCli("two.json", ["config", "show"]).credentialStore).toBe("keychain");
   } finally { await rm(root, {recursive: true, force: true}); }
 }, 60_000);
+
+test("Skill roots, aliases and offline installation previews", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "langfuse-targets-"));
+  const skills = async (...args: string[]) => {
+    const { stdout } = await captureOutput(() => run(["node", "langfuse-cli", "skills", ...args, "--json"]));
+    return JSON.parse(stdout);
+  };
+  try {
+    const rows = (await skills("targets")).data;
+    const path = (id: string) => rows.find((row: { target: string }) => row.target === id).path;
+    expect(path("codex")).toBe(path("agents"));
+    expect(path("cursor")).toBe(path("agents"));
+    expect(path("trae-cn")).toEndWith(".trae-cn/skills");
+    const custom = join(dir, "custom root");
+    expect((await skills("install", "--dir", custom, "--dry-run")).command).toBe("skills.plan");
+    expect(await readdir(dir)).toEqual([]);
+    expect((await skills("install", "--dir", custom)).data[0].agent).toBe("custom");
+    expect((await skills("status", "--dir", custom)).data[0].status).toBe("current");
+    expect((await skills("install", "--dir", custom)).data[0].status).toBe("unchanged");
+    expect((await skills("status", "--target", "both")).data.length).toBe(2);
+    expect((await skills("status", "--target", "copilot")).data[0].path).toBe(join(path("agents"), "langfuse"));
+    await symlink(custom, join(dir,"link"));
+    expect((await skills("status","--dir",join(dir,"link"))).data[0].status).toBe("unreadable");
+  } finally { await rm(dir, {recursive: true, force: true}); }
+});

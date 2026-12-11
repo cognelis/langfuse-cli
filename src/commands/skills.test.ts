@@ -22,7 +22,7 @@ describe("skill target parsing", () => {
   });
 
   test("rejects anything else instead of guessing", () => {
-    expect(() => parseSkillTarget("copilot")).toThrow(CliError);
+    expect(() => parseSkillTarget("unknown-agent")).toThrow(CliError);
   });
 });
 

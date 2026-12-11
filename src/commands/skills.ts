@@ -9,8 +9,8 @@
 // anything else already in the target directory is left alone.
 import { constants } from "node:fs";
 import { lstat, open, readFile, readdir, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { isSkillTarget, selectSkillRoots, type SkillTarget } from "../skill-targets";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CliError, EXIT_LOCAL, EXIT_USAGE } from "../errors";
@@ -18,7 +18,7 @@ import { atomicWrite } from "../files";
 import { skillVersion } from "../maintenance";
 import packageJson from "../../package.json";
 
-export type SkillTarget = "all" | "codex" | "claude";
+export type { SkillTarget } from "../skill-targets";
 
 export const SKILL_NAME = "langfuse";
 
@@ -30,9 +30,9 @@ export function setEmbeddedSkills(files: Readonly<Record<string, string>> | unde
 }
 
 export interface StatusResult {
-  agent: Exclude<SkillTarget, "all">;
+  agent: string;
   path: string;
-  target: Exclude<SkillTarget, "all">;
+  target: string;
   skill: string;
   directory: string;
   status: "current" | "different" | "missing" | "unreadable";
@@ -43,15 +43,14 @@ export interface StatusResult {
   unreadableFiles: string[];
 }
 
-
 export interface InstallResult {
   skill: string;
   bundledVersion: string;
   installedVersion: string;
   status: "installed" | "updated" | "unchanged";
-  agent: Exclude<SkillTarget, "all">;
+  agent: string;
   path: string;
-  target: Exclude<SkillTarget, "all">;
+  target: string;
   directory: string;
   /** Per-file outcome, so a rerun can be seen to have changed nothing. */
   installed: string[];
@@ -111,46 +110,24 @@ async function bundledFiles(root: string): Promise<string[]> {
   return files.sort();
 }
 
-function claudeSkillDirectory(): string {
-  const configured = process.env.CLAUDE_CONFIG_DIR;
-  const base = configured ? configured : join(homedir(), ".claude");
-  return join(base, "skills", SKILL_NAME);
-}
-
-function codexSkillDirectory(): string {
-  return join(homedir(), ".agents", "skills", SKILL_NAME);
-}
-
-/** Directory overrides, used by tests to avoid writing into a real home. */
 export interface InstallOptions {
   claudeDirectory?: string;
   codexDirectory?: string;
+  dir?: string;
 }
 
-function targetDirectories(
-  target: SkillTarget,
-  options: InstallOptions,
-): Array<{ target: Exclude<SkillTarget, "all">; directory: string }> {
-  const codex = {
-    target: "codex" as const,
-    directory: options.codexDirectory ?? codexSkillDirectory(),
-  };
-  const claude = {
-    target: "claude" as const,
-    directory: options.claudeDirectory ?? claudeSkillDirectory(),
-  };
-  if (target === "codex") return [codex];
-  if (target === "claude") return [claude];
-  return [codex, claude];
+function targetDirectories(target: SkillTarget, options: InstallOptions) {
+  return selectSkillRoots(options.dir === undefined ? target : undefined, options.dir).map(row => {
+    const override = row.target === "codex" ? options.codexDirectory
+      : row.target === "claude" ? options.claudeDirectory : undefined;
+    return { target: row.target, directory: override ?? join(row.path, SKILL_NAME) };
+  });
 }
 
 export function parseSkillTarget(value: string | undefined): SkillTarget {
   if (value === undefined) return "all";
-  if (value === "all" || value === "codex" || value === "claude") return value;
-  throw new CliError(
-    `Unknown skill target: ${value} (expected all, codex or claude)`,
-    EXIT_USAGE,
-  );
+  if (isSkillTarget(value)) return value;
+  throw new CliError("Unknown skill target. Run skills targets.", EXIT_USAGE);
 }
 
 export async function installSkills(
@@ -191,7 +168,7 @@ async function assertManagedPath(directory: string, file: string): Promise<void>
   const parts = file.split("/");
   if (parts.some(part => !part || part === "." || part === ".." || part.includes("\\"))) throw new CliError("Invalid bundled Skill path", EXIT_LOCAL);
   const parent = dirname(directory);
-  const directories = basename(parent) === "skills" ? [dirname(parent), parent, directory] : [directory];
+  const directories = [dirname(parent), parent, directory];
   for (const part of parts.slice(0, -1)) directories.push(join(directories[directories.length - 1], part));
   for (const parent of directories) {
     try {

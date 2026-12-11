@@ -36,7 +36,7 @@ langfuse-cli api prompts list --limit 5
 | Manage a profile | `profile add/update/list/show/use/remove` |
 | Check authentication | `auth status` inspects local settings. `auth check` verifies identity with the service. Use `auth login/logout` to manage the saved credential. |
 | Inspect configuration | `config path`, `config show`, `config use NAME`, `config set` (settings vary by CLI) |
-| Read or maintain the Agent Skill | `skill show` prints bundled Markdown. `skill status/install --target codex\|claude\|all` inspects or refreshes installed copies. The plural `skills` works too. |
+| Read or maintain the Agent Skill | `skill show` prints bundled Markdown. `skill status/install --target NAME` inspects or refreshes installed copies. The plural `skills` works too. |
 
 Prefix each command with `langfuse-cli`. For example, `langfuse-cli skill show` works before login. Use `langfuse-cli profile list --output json` in a script and `langfuse-cli completion zsh` for shell completion.
 
@@ -251,7 +251,9 @@ api <resource> <action>
 auth login|check|logout
 profile add|update|list|show|use|remove
 config path|show
-skills install [--target all|codex|claude]
+skills targets
+skills install [--target NAME | --dir ROOT] [--dry-run]
+skills status [--target NAME | --dir ROOT]
 completion zsh|bash|fish|powershell|elvish
 ```
 
@@ -321,6 +323,24 @@ Use `--timeout-seconds 30` for a 30-second request timeout. Existing `--timeout 
 | 6 | Local file or bundled-contract failure |
 
 ## Install the agent skill
+
+The default installs to the shared `~/.agents/skills/` directory and Claude Code’s `~/.claude/skills/`. Both `all` and `both` select just these two destinations. Set `CLAUDE_CONFIG_DIR` to use its `skills/` subdirectory for Claude. The `skill` alias also works.
+
+```sh
+langfuse-cli skills targets
+langfuse-cli skills install --target agents --dry-run
+langfuse-cli skills install --target agents
+langfuse-cli skills install --target trae-cn
+langfuse-cli skills install --dir "$PWD/.agents/skills"
+langfuse-cli skills status --dir "$PWD/.agents/skills" --json
+```
+
+- `agents`, `codex`, `cursor`, `gemini`, `copilot`, `opencode`, `kimi` and `qwen` share a directory. Other local agents that read this directory can see the same files. `skills targets` lists names and resolved roots without probing for installed clients.
+- `claude`, `antigravity`, `trae`, `trae-cn`, `codebuddy`, `hermes`, `qoder` and `windsurf` use dedicated directories. Select them individually when needed to avoid duplicate discovery.
+- `--dir ROOT` writes only to `<skill-name>/` under that root. Relative paths work. Omit `--target` and pass the same root again to check or refresh it.
+- `skills install --dry-run` compares files without installing them. Its JSON command is `skills.plan`. Review differences before dropping `--dry-run`. Installation replaces edited managed files and preserves extra files. Reload the agent afterward. `current` means the files match the bundle.
+
+The bundle records its CLI version in `metadata.cli-version`. Older copies with a top-level `version` remain readable.
 
 Read the bundled guide offline with `langfuse-cli skills show`.
 

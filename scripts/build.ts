@@ -61,7 +61,7 @@ const skillSource = resolve(root, "plugins/langfuse-cli/skills/langfuse");
 const skillTarget = resolve(dist, "skills/langfuse");
 const manifest = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
 const skillHeader = (await readFile(resolve(skillSource, "SKILL.md"), "utf8")).split(/^---\s*$/m)[1] ?? "";
-if (!skillHeader.split(/\r?\n/).includes(`version: ${manifest.version}`)) throw new Error("Bundled Skill version must match the CLI before building");
+if (!skillHeader.split(/\r?\n/).includes(`  cli-version: ${manifest.version}`)) throw new Error("Bundled Skill version must match the CLI before building");
 const skillEntries = await readdir(skillSource, {
   recursive: true,
   withFileTypes: true,
