@@ -115,3 +115,11 @@ describe("auth probe", () => {
     expect(result.status).toBeUndefined();
   });
 });
+
+test("a sign-in page is neither a healthy API nor a verified identity", async () => {
+  globalThis.fetch = (async () => new Response("<html>Login</html>", {
+    headers: {"content-type": "text/html; charset=utf-8"},
+  })) as unknown as typeof fetch;
+  expect((await checkHealth("https://lf.example.com", 1_000)).ok).toBe(false);
+  expect((await checkAuth("https://lf.example.com", "pk", "sk", 1_000)).ok).toBe(false);
+});

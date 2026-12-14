@@ -10,6 +10,14 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+## [4.1.2] - 2026-12-15
+
+### Fixed
+
+- Protect the active configuration from output path collisions.
+- Reject HTML sign-in pages during health and authentication checks.
+- Stop paginated exports on repeated or missing page metadata and incomplete results before replacing files.
+
 ## [4.1.1] - 2026-12-11
 
 ### Changed

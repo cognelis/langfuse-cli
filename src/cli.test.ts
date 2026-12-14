@@ -934,6 +934,15 @@ describe("pagination with --all", () => {
     expect(client.calls.map((query) => query.page)).toEqual([1, 2, 3]);
   });
 
+  test("rejects repeated pages, missing totals and premature end of results", async () => {
+    for (const meta of [{ page: 1, totalPages: 3 }, { page: 2 }, { page: 2, totalPages: 2, totalItems: 3 }]) {
+      const client = stubClient([{data: [1], meta: {page: 1, totalPages: 3, totalItems: 3}}, {data: [2], meta}]);
+      await expect(callAllPages(client, listOperation("page"), {path: {}, query: {}, headers: {}, cookies: {}}))
+        .rejects.toMatchObject({exitCode: 4});
+      expect(client.calls).toHaveLength(2);
+    }
+  });
+
   test("follows cursors until the server stops returning one", async () => {
     const client = stubClient([
       { data: ["a"], meta: { cursor: "next-1" } },
@@ -2048,3 +2057,11 @@ test("Skill roots, aliases and offline installation previews", async () => {
     expect((await skills("status","--dir",join(dir,"link"))).data[0].status).toBe("unreadable");
   } finally { await rm(dir, {recursive: true, force: true}); }
 });
+
+test("output cannot overwrite configuration before saving language", () => scratchCli(async cli => {
+  const file = JSON.parse((await cli("config", "path", "--json")).stdout).data.path;
+  await writeFile(file, '{"language":"en"}');
+  const result = await cli("config", "set", "language", "zh", "--out-file", file);
+  expect(result.stderr).toContain("overwrite");
+  expect(await readFile(file, "utf8")).toBe('{"language":"en"}');
+}));

@@ -32,6 +32,11 @@ function describeTransportError(error: unknown): string {
   return reason;
 }
 
+// A reverse proxy can answer both probes with a 200 sign-in page.
+function isHtml(response: Response): boolean {
+  return /^(text\/html|application\/xhtml\+xml)\b/i.test(response.headers.get("content-type") ?? "");
+}
+
 export async function checkHealth(
   host: string,
   timeoutMs: number,
@@ -45,6 +50,10 @@ export async function checkHealth(
     });
   } catch (error) {
     return { ok: false, message: `cannot reach ${url}: ${describeTransportError(error)}` };
+  }
+  if (response.ok && isHtml(response)) {
+    await response.body?.cancel().catch(() => {});
+    return { ok: false, status: response.status, message: "Expected the Langfuse API but received HTML. Check the host and SSO proxy." };
   }
   if (!response.ok) {
     return {
@@ -94,6 +103,10 @@ export async function checkAuth(
       status: response.status,
       message: `the key pair was rejected (${response.status}); check the public and secret key`,
     };
+  }
+  if (response.ok && isHtml(response)) {
+    await response.body?.cancel().catch(() => {});
+    return { ok: false, status: response.status, message: "Expected the Langfuse API but received HTML. Check the host and SSO proxy." };
   }
   if (!response.ok) {
     return {

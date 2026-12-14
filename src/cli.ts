@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { conflictsWithConfig } from "./output-path";
 import { readFile } from "node:fs/promises";
 import { text as streamText } from "node:stream/consumers";
 
@@ -364,7 +365,7 @@ Options:
   --output <format>       auto | table | text | json | raw (default: auto)
   --json                  Versioned JSON envelope (same as --output json)
   --raw                   Payload only, no envelope
-  --out-file <path>       Write successful output atomically to a file
+  --out-file <path>       Write output atomically to a separate file
   -h, --help              Show help
   -v, -V, --version       Show CLI version
 
@@ -1174,9 +1175,7 @@ export async function callAllPages(
         : undefined;
     const data =
       record && Array.isArray(record.data) ? (record.data as JsonValue[]) : undefined;
-    // Not a data-list response shape: behave like a plain single call.
     if (data === undefined) {
-      if (pages === 1) return result;
       throw new CliError(
         `--all page ${pages} has no data array; refusing to report partial results as complete`,
         EXIT_NETWORK,
@@ -1195,12 +1194,24 @@ export async function callAllPages(
           : undefined;
       hasMore = nextCursor !== undefined;
     } else {
-      const page = Number(meta?.page ?? input.query.page);
-      const totalPages = Number(meta?.totalPages);
-      if (Number.isFinite(Number(meta?.totalItems))) {
-        totalItems = Number(meta?.totalItems);
+      const page = Number(input.query.page);
+      const totalPages = meta?.totalPages;
+      if (!Number.isSafeInteger(page) || page < 1 || meta?.page !== page ||
+          typeof totalPages !== "number" || !Number.isSafeInteger(totalPages) || totalPages < 0) {
+        throw new CliError("--all received missing or inconsistent page metadata", EXIT_NETWORK);
       }
-      hasMore = Number.isFinite(totalPages) && page < totalPages;
+      if (meta.totalItems !== undefined) {
+        const total = meta.totalItems;
+        if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) {
+          throw new CliError("--all received an invalid item total", EXIT_NETWORK);
+        }
+        totalItems = total;
+      }
+      hasMore = page < totalPages;
+      if ((hasMore && data.length === 0) ||
+          (!hasMore && pages === page && totalItems !== undefined && items.length < totalItems)) {
+        throw new CliError("--all received incomplete results for the reported totals", EXIT_NETWORK);
+      }
       if (hasMore) input.query.page = page + 1;
     }
     if (items.length >= maxItems) {
@@ -1757,6 +1768,9 @@ export async function run(argv: string[]): Promise<void> {
     if (globals.args[0] === "skill") globals.args[0] = "skills";
     const [command, ...args] = globals.args;
     const file = globals.values["out-file"];
+    if (file && conflictsWithConfig(file, globals.values["config-file"] ?? defaultConfigPath())) {
+      throw new CliError("Output must not overwrite the Langfuse configuration file");
+    }
     const mode = requestedOutputMode(globals) ?? (process.stdout.isTTY && !file ? "table" : "json");
     if (globals.booleans.has("dry-run") && command !== "api" && !(command === "skills" && args[0] === "install")) throw new CliError("--dry-run requires an API operation or skills install");
     if (command !== "api" && (globals.booleans.has("curl") || globals.booleans.has("show-secrets"))) {

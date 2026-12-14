@@ -626,6 +626,8 @@ Migration: scripts passing `--all=false` now get the requested single-page behav
 
 ## Offline preview and file output
 
+Use a destination separate from the active configuration. When using `--all`, missing page counts, mismatched page numbers or premature final pages abort the export. An HTML login page is a failed connection check even when the proxy returns HTTP 200.
+
 Select a bundled API version for offline previews. Add --all only when executing a paginated operation.
 
 Preview the request offline.
