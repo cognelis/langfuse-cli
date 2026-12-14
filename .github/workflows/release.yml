@@ -117,7 +117,7 @@ jobs:
         include:
           - runner: macos-15
             target: bun-darwin-arm64
-          - runner: macos-15-intel
+          - runner: macos-26-intel
             target: bun-darwin-x64
           - runner: ubuntu-22.04
             target: bun-linux-x64
