@@ -107,7 +107,7 @@ const labels: Record<string, string> = {
   "Show the bundled Skill": "显示随包 Skill",
   "Select a profile": "选择 profile",
   "Select the configuration file": "选择配置文件",
-  "Save output to a file": "保存输出到文件",
+  "Save output to a regular file": "保存输出到普通文件",
   "Print JSON": "输出 JSON",
   "Set the timeout in seconds": "设置超时秒数",
   "Preview without executing": "预览而不执行",

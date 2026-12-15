@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, readFile, rm, writeFile, mkdir, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import {
   assertOperationCallable,
@@ -16,7 +16,7 @@ import {
   writeResult,
 } from "./cli";
 import { createApiClient, prepareRequest } from "./client";
-import { Config } from "./config";
+import { Config, fallbackCredentialPath } from "./config";
 import { fileStore } from "./credentials";
 import { CliError } from "./errors";
 import { compileApiContract } from "./contracts/compiler";
@@ -2061,7 +2061,16 @@ test("Skill roots, aliases and offline installation previews", async () => {
 test("output cannot overwrite configuration before saving language", () => scratchCli(async cli => {
   const file = JSON.parse((await cli("config", "path", "--json")).stdout).data.path;
   await writeFile(file, '{"language":"en"}');
-  const result = await cli("config", "set", "language", "zh", "--out-file", file);
-  expect(result.stderr).toContain("overwrite");
+  const nested = join(dirname(file), "sub");
+  await mkdir(nested);
+  const alias = join(nested, "link");
+  await symlink(nested, alias);
+  for (const target of [file, file + ".lock", fallbackCredentialPath(file), alias + "/../config.json.lock"]) {
+    const result = await cli("config", "set", "language", "zh", "--out-file", target);
+    expect(result.stderr).toContain("overwrite");
+    expect(await readFile(file, "utf8")).toBe('{"language":"en"}');
+  }
+  await cli("config", "set", "language", "zh", "--out-file", dirname(file));
+  expect(process.exitCode).toBe(6);
   expect(await readFile(file, "utf8")).toBe('{"language":"en"}');
 }));

@@ -53,7 +53,7 @@ Use `--out-file PATH` to export a complete JSON envelope and `--raw` to export i
 
 Select the credential backend with `config set credential-store keychain|file`. Switching the default preserves existing profile references. A successful `auth login` or `init` saves the replacement to the effective default and clears the previous copy. Include `--migrate` to move all saved credentials to the selected backend. File storage requires the operator to confirm in a terminal. Read `credentialStore` and `migrated` in the receipt. After upgrading to 4.0.0, have the operator run `langfuse-cli --config-file PATH auth login --profile NAME` for any custom config that previously shared a keychain entry or credential file. Use `skills status --target NAME` to inspect missing or changed references; installation preserves extra files and refuses symlinks, non-regular files and unreadable managed paths.
 
-Use a destination separate from the active configuration. When using `--all`, missing page counts, mismatched page numbers or premature final pages abort the export. An HTML login page is a failed connection check even when the proxy returns HTTP 200.
+Use `--out-file` with a regular file separate from the configuration, its lock and managed credentials. When using `--all`, missing page counts, mismatched page numbers or premature final pages abort the export. An HTML login page is a failed connection check even when the proxy returns HTTP 200.
 
 ## Doctor version checks
 

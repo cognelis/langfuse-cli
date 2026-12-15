@@ -107,7 +107,7 @@ const flagDescriptions: Record<(typeof GLOBAL_VALUE_FLAG_NAMES)[number] | (typeo
   "public-key": "Set the project public key", host: "Select the Langfuse host",
   profile: "Select a profile", "config-file": "Select the configuration file",
   env: "Load environment variables from a file", "api-version": "Select a bundled API version",
-  timeout: "Set the request timeout", "timeout-seconds": "Set the timeout in seconds", "out-file": "Save output to a file",
+  timeout: "Set the request timeout", "timeout-seconds": "Set the timeout in seconds", "out-file": "Save output to a regular file",
   output: "Select the output format", json: "Print JSON", raw: "Print only the JSON payload",
   curl: "Print the corresponding curl command", "dry-run": "Preview without executing", "show-secrets": "Include secrets in curl output",
 };

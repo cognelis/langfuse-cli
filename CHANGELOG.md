@@ -10,6 +10,10 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- Check export destinations before running commands. Reject directories, special files and paths that conflict with configuration, locks or managed credentials.
+
 ## [4.1.2] - 2026-12-15
 
 ### Fixed

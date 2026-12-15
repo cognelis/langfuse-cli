@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { conflictsWithConfig } from "./output-path";
+import { checkOutputPath } from "./output-path";
 import { readFile } from "node:fs/promises";
 import { text as streamText } from "node:stream/consumers";
 
@@ -365,7 +365,7 @@ Options:
   --output <format>       auto | table | text | json | raw (default: auto)
   --json                  Versioned JSON envelope (same as --output json)
   --raw                   Payload only, no envelope
-  --out-file <path>       Write output atomically to a separate file
+  --out-file <path>       Write output atomically to a regular file
   -h, --help              Show help
   -v, -V, --version       Show CLI version
 
@@ -1768,9 +1768,7 @@ export async function run(argv: string[]): Promise<void> {
     if (globals.args[0] === "skill") globals.args[0] = "skills";
     const [command, ...args] = globals.args;
     const file = globals.values["out-file"];
-    if (file && conflictsWithConfig(file, globals.values["config-file"] ?? defaultConfigPath())) {
-      throw new CliError("Output must not overwrite the Langfuse configuration file");
-    }
+    if (file) checkOutputPath(file, globals.values["config-file"] ?? defaultConfigPath());
     const mode = requestedOutputMode(globals) ?? (process.stdout.isTTY && !file ? "table" : "json");
     if (globals.booleans.has("dry-run") && command !== "api" && !(command === "skills" && args[0] === "install")) throw new CliError("--dry-run requires an API operation or skills install");
     if (command !== "api" && (globals.booleans.has("curl") || globals.booleans.has("show-secrets"))) {
