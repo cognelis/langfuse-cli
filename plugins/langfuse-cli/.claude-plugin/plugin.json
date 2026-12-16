@@ -1,6 +1,6 @@
 {
   "name": "langfuse-cli",
-  "version": "4.1.2",
+  "version": "4.1.3",
   "description": "Use the Langfuse CLI safely in shell, CI, and JSON automation workflows.",
   "author": {
     "name": "dnvyrn"
