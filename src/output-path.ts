@@ -22,12 +22,16 @@ export function checkOutputPath(output: string, config: string): void {
   if (!regular || output.endsWith(sep)) {
     throw new CliError("Cannot write --out-file. Choose a regular file.", EXIT_LOCAL);
   }
-  const dest = location(output);
-  for (const path of [config, config + ".lock", fallbackCredentialPath(config)]) {
-    const reserved = location(path);
-    if (resolve(output) === resolve(path) || dest === reserved ||
-        dest.startsWith(reserved + sep) || reserved.startsWith(dest + sep)) {
-      throw new CliError("Output must not overwrite configuration, locks or managed credentials.");
-    }
+  if (overlapsOutput(output, [config, config + ".lock", fallbackCredentialPath(config)])) {
+    throw new CliError("Output must not overwrite configuration, locks or managed credentials.");
   }
+}
+
+export function overlapsOutput(output: string, paths: string[]) {
+  const destinations = [location(output), location(resolve(output))];
+  return paths.some(path => {
+    const reserved = location(path);
+    return resolve(output) === resolve(path) || destinations.some(file =>
+      file === reserved || file.startsWith(reserved + sep) || reserved.startsWith(file + sep));
+  });
 }

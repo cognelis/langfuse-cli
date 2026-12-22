@@ -110,6 +110,7 @@ const labels: Record<string, string> = {
   "Save output to a regular file": "保存输出到普通文件",
   "Print JSON": "输出 JSON",
   "Set the timeout in seconds": "设置超时秒数",
+  "Exit 1 unless all Skills match": "Skill 有差异时返回 1",
   "Preview without executing": "预览而不执行",
   "Select an agent": "选择 Agent",
   "Migrate stored credentials": "迁移已保存的凭据",

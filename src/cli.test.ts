@@ -2074,3 +2074,35 @@ test("output cannot overwrite configuration before saving language", () => scrat
   expect(process.exitCode).toBe(6);
   expect(await readFile(file, "utf8")).toBe('{"language":"en"}');
 }));
+
+test("Skill checks keep the report and reject output over managed files", () => scratchCli(async cli => {
+  const dir = dirname(JSON.parse((await cli("config", "path", "--json")).stdout).data.path);
+  const root = join(dir, "project");
+  const file = join(root, "langfuse/references/cli.md");
+  const status = ["skill", "status", "--dir", root, "--json"];
+  const install = ["skills", "install", "--dir", root];
+  const checked = await cli(...status, "--check");
+  expect(process.exitCode).toBe(1);
+  expect(checked.stderr).toBe("");
+  expect(JSON.parse(checked.stdout).data[0].status).toBe("missing");
+  expect((await cli(...install, "--check")).stderr).toContain("not supported");
+  expect((await cli(...install, "--out-file", file)).stderr).toContain("managed Skill");
+  expect(await readdir(dir)).toEqual([]);
+  process.exitCode = 0;
+  await cli(...install);
+  expect(JSON.parse((await cli(...status, "--check")).stdout).data[0].status).toBe("current");
+  expect(process.exitCode).toBe(0);
+  await writeFile(file, "local");
+  const alias = join(dir, "alias");
+  await symlink(root, alias);
+  for (const args of [status, install, [...install, "--dry-run"]]) {
+    const failed = await cli(...args, "--out-file", join(alias, "langfuse/references/cli.md"));
+    expect(failed.stderr).toContain("managed Skill");
+    expect(await readFile(file, "utf8")).toBe("local");
+  }
+  const report = join(root, "report.json");
+  const result = await cli(...status, "--check", "--out-file", report);
+  expect(process.exitCode).toBe(1);
+  expect(result.stdout).toBe("");
+  expect(JSON.parse(await readFile(report, "utf8"))).toEqual(JSON.parse((await cli(...status)).stdout));
+}));

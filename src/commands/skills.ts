@@ -14,6 +14,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CliError, EXIT_LOCAL, EXIT_USAGE } from "../errors";
+import { overlapsOutput } from "../output-path";
 import { atomicWrite } from "../files";
 import { skillVersion } from "../maintenance";
 import packageJson from "../../package.json";
@@ -114,6 +115,7 @@ export interface InstallOptions {
   claudeDirectory?: string;
   codexDirectory?: string;
   dir?: string;
+  output?: string;
 }
 
 function targetDirectories(target: SkillTarget, options: InstallOptions) {
@@ -211,6 +213,9 @@ export async function inspectSkills(target: SkillTarget, options: InstallOptions
   const contents = await skillContents();
   const results: StatusResult[] = [];
   for (const {target: agent, directory} of targetDirectories(target, options)) {
+    if (options.output && overlapsOutput(options.output, [...contents.keys()].map(file => join(directory, file)))) {
+      throw new CliError("Output conflicts with managed Skill files.", EXIT_USAGE);
+    }
     const result: StatusResult = {
       target: agent, agent, path: directory, skill: SKILL_NAME, directory, status: "current", bundledVersion: packageJson.version,
       installedVersion: null, changedFiles: [], missingFiles: [], unreadableFiles: [],

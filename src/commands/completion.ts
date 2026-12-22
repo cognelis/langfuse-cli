@@ -340,7 +340,7 @@ async function candidates(words: string[], deps: CompletionDeps): Promise<Comple
     }
     if (head === "skills" && (second === "install" || second === "status")) {
       return [option("--target", "Select an agent"), option("--dir", "Choose a skills root directory"),
-        ...(second === "install" ? [option("--dry-run", "Preview without executing")] : []), ...LOCAL_FLAGS];
+        second === "install" ? option("--dry-run", "Preview without executing") : option("--check", "Exit 1 unless all Skills match"), ...LOCAL_FLAGS];
     }
     if (head === "auth" && second === "login") {
       return [

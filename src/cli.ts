@@ -350,7 +350,7 @@ Commands:
   profile                 add | update | list | show | use | remove
   config                  path | show | use NAME | set default-profile NAME | set language en|zh
   version                 Show CLI version
-  skills (alias: skill)   show (offline Markdown) | targets | status|install [--target NAME | --dir ROOT] (default: all; install supports --dry-run)
+  skills (alias: skill)   show (offline Markdown) | targets | status|install [--target NAME | --dir ROOT] (default: all; install supports --dry-run; status supports --check to exit 1 unless all current)
   completion              Emit a zsh, bash, fish, PowerShell or Elvish completion script
 
 Options:
@@ -1496,7 +1496,7 @@ export async function runApi(
 }
 
 /** Options that exist only inside a connection subcommand. */
-const SUBCOMMAND_BOOLEANS = new Set(["secret-key-stdin", "no-verify", "no-update-check", "migrate"]);
+const SUBCOMMAND_BOOLEANS = new Set(["check", "secret-key-stdin", "no-verify", "no-update-check", "migrate"]);
 
 const PROFILE_USAGE = `Usage:
   langfuse-cli profile add <name> --host <url> --public-key <pk> [--description <text>] [--api-version <version>]
@@ -1560,7 +1560,7 @@ function validateSubcommand(command: string, sub: SubcommandArgs): void {
     "profile add": [2, 2, "description"], "profile update": [2, 2, "description"],
     "profile show": [1, 2], "profile use": [2, 2], "profile remove": [2, 2],
     "config path": [1, 1], "config show": [1, 1], "config use": [2, 2],
-    "config set": [3, 3, "migrate"], "skills status": [1, 1, "target", "dir"], "skills install": [1, 1, "target", "dir"],
+    "config set": [3, 3, "migrate"], "skills status": [1, 1, "target", "dir", "check"], "skills install": [1, 1, "target", "dir"],
     "skills targets": [1, 1],
   };
   const definition = spec[key];
@@ -1709,13 +1709,14 @@ async function runSkills(
   const { target, dir } = sub.values;
   if (dir !== undefined && target !== undefined) throw new CliError("Use --dir without --target", EXIT_USAGE);
   if (sub.positional[0] === "status" || config.dryRun) {
-    const results = await inspectSkills(parseSkillTarget(target), {dir});
+    const results = await inspectSkills(parseSkillTarget(target), {dir, output: config.outFile});
     if (config.outputMode === "table") {
       writeOutput(config.outFile, `${renderTable(["target", "status", "installed", "bundled", "directory"], results.map((result) => [result.target, result.status, result.installedVersion ?? "unknown", result.bundledVersion, result.directory]))}\n`);
     } else writeOutput(config.outFile, renderSuccess(config.outputMode, config.dryRun ? "skills.plan" : "skills.status", results));
+    if (sub.booleans.has("check") && results.some(row => row.status !== "current")) process.exitCode = 1;
     return;
   }
-  const results = await installSkills(parseSkillTarget(target), {dir});
+  const results = await installSkills(parseSkillTarget(target), {dir, output: config.outFile});
   if (config.outputMode === "table") {
     writeOutput(config.outFile,
       `${renderTable(
@@ -1806,7 +1807,7 @@ export async function run(argv: string[]): Promise<void> {
         throw new CliError(`Unknown help topic: ${[command, ...topic].join(" ")}`);
       }
       if (command === "profile") writeOutput(file, PROFILE_USAGE);
-      else if (command === "skills") writeOutput(file, "Usage: langfuse-cli skill show | skills targets | status|install [--target NAME | --dir ROOT] (default: all; install supports --dry-run)\n");
+      else if (command === "skills") writeOutput(file, "Usage: langfuse-cli skill show | skills targets | status|install [--target NAME | --dir ROOT] (default: all; install supports --dry-run; status supports --check to exit 1 unless all current)\n");
       else if (command === "auth") writeOutput(file, "Usage: langfuse-cli auth login|status|check|logout [--profile NAME]\n");
       else if (command === "config") writeOutput(file, "Usage: langfuse-cli config path | show | use NAME | set default-profile NAME | set language en|zh | set credential-store keychain|file [--migrate]\n");
       else if (["init", "doctor", "version", "completion"].includes(command)) printHelp(file);

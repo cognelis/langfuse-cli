@@ -10,6 +10,16 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-22
+
+### Added
+
+- Run `skills status --check` in CI. It keeps the full report and exits 1 if any selected Skill is missing, different or unreadable. Plain `skills status` keeps its existing exit behavior.
+
+### Fixed
+
+- Reject status, preview and installation reports that would overwrite managed Skill files. The check runs before writing to any selected target.
+
 ## [4.1.3] - 2026-12-16
 
 ### Fixed
