@@ -993,6 +993,27 @@ describe("pagination with --all", () => {
     ]);
   });
 
+  test("rejects malformed cursor metadata on subsequent pages", async () => {
+    for (const meta of [{ cursor: 123 }, { cursor: false }, [], "next"]) {
+      const client = stubClient([{ data: [1], meta: { cursor: "next" } }, { data: [2], meta }]);
+      const input = { path: {}, query: {}, headers: {}, cookies: {} };
+      await expect(callAllPages(client, listOperation("cursor"), input))
+        .rejects.toThrow("--all received invalid cursor metadata");
+      expect(client.calls).toHaveLength(2);
+    }
+  });
+
+  test("bounds oversized final pages without treating the cap as incomplete totals", async () => {
+    const data = new Array(250_000).fill("item");
+    const client = stubClient([{ data, meta: { page: 1, totalPages: 1, totalItems: data.length } }]);
+    const input = { path: {}, query: {}, headers: {}, cookies: {} };
+    const result = await callAllPages(client, listOperation("page"), input, 2);
+    expect(result.body).toEqual({
+      data: ["item", "item"],
+      meta: { pages: 1, fetchedItems: 2, totalItems: data.length, truncated: true },
+    });
+  });
+
   test("caps items at --max-items and reports truncation", async () => {
     const client = stubClient([
       { data: [1, 2, 3], meta: { page: 1, totalPages: 9, totalItems: 27 } },

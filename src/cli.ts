@@ -1195,17 +1195,21 @@ export async function callAllPages(
         EXIT_NETWORK,
       );
     }
-    items.push(...data);
+    const received = items.length + data.length;
+    const take = Math.min(data.length, maxItems - items.length);
+    for (let i = 0; i < take; i++) items.push(data[i]!);
     const meta = (record?.meta ?? record?.pagination) as
       | Record<string, JsonValue>
       | undefined;
     let hasMore = false;
     let nextCursor: string | undefined;
     if (operation.pagination === "cursor") {
-      nextCursor =
-        typeof meta?.cursor === "string" && meta.cursor.length > 0
-          ? meta.cursor
-          : undefined;
+      const cursor = meta?.cursor;
+      if ((meta != null && (typeof meta !== "object" || Array.isArray(meta))) ||
+          (cursor != null && typeof cursor !== "string")) {
+        throw new CliError("--all received invalid cursor metadata", EXIT_NETWORK);
+      }
+      nextCursor = cursor || undefined;
       hasMore = nextCursor !== undefined;
     } else {
       const page = Number(input.query.page);
@@ -1223,14 +1227,13 @@ export async function callAllPages(
       }
       hasMore = page < totalPages;
       if ((hasMore && data.length === 0) ||
-          (!hasMore && pages === page && totalItems !== undefined && items.length < totalItems)) {
+          (!hasMore && pages === page && totalItems !== undefined && received < totalItems)) {
         throw new CliError("--all received incomplete results for the reported totals", EXIT_NETWORK);
       }
       if (hasMore) input.query.page = page + 1;
     }
     if (items.length >= maxItems) {
-      truncated = hasMore || items.length > maxItems;
-      items.length = Math.min(items.length, maxItems);
+      truncated = hasMore || received > maxItems;
       if (truncated) {
         process.stderr.write(
           `--all stopped at ${items.length} item(s) (--max-items ${maxItems}); more data is available\n`,

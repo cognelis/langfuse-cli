@@ -10,6 +10,16 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+## [4.3.1] - 2026-12-22
+
+### Fixed
+
+- Reject malformed cursor metadata during `--all` exports instead of reporting a partial result as complete. Large pages now respect the item limit without overflowing the JavaScript argument stack.
+
+### Documentation
+
+- Document `brew install cognelis/tools/langfuse-cli` in both the English and Simplified Chinese READMEs.
+
 ## [4.3.0] - 2026-12-22
 
 ### Added

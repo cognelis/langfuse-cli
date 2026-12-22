@@ -20,7 +20,7 @@ allowed-tools: >-
   Bash(langfuse-cli config path*)
 license: MIT
 metadata:
-  cli-version: 4.3.0
+  cli-version: 4.3.1
 ---
 
 # Langfuse

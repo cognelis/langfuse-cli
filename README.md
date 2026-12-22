@@ -10,7 +10,14 @@ The repository also ships one Agent Skill and plugin manifests, so Codex and Cla
 
 ## Quick start
 
-Install with Node.js 20+.
+On macOS and Linux, install with [Homebrew](https://github.com/cognelis/homebrew-tools) to include Bash, Zsh and Fish completions.
+
+```sh
+brew install cognelis/tools/langfuse-cli
+langfuse-cli --version
+```
+
+Alternatively, install with npm using Node.js 20 or later.
 
 ```sh
 npm install -g @cognelis/langfuse-cli
