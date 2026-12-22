@@ -10,6 +10,12 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-22
+
+### Added
+
+- Use `--since 30m` on GET operations with paired time filters. Anchor the range at the operation's upper bound or now. All pages use the same window, including cursor-based observations.
+
 ## [4.2.0] - 2026-12-22
 
 ### Added

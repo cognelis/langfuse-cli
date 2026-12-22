@@ -151,6 +151,9 @@ langfuse-cli api prompts create --type chat --name support \
 
 # 观测记录、链路、数据集和评分
 langfuse-cli api observations list --limit 10
+# 所有分页使用同一时间窗。用 --to-start-time 将时间窗固定到历史事件。
+langfuse-cli api observations list --since 30m --all --max-items 500
+langfuse-cli api prompts list --since 7d --to-updated-at 2026-01-08T00:00:00Z
 # 将 TRACE_ID 设为项目中已有的 trace ID。
 langfuse-cli api observations list --trace-id "$TRACE_ID"
 langfuse-cli api observations list --is-root-observation   # 布尔选项：--flag、--flag=false 或 --no-flag

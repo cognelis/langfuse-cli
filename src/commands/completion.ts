@@ -14,6 +14,7 @@ import { skillTargetLabel, skillTargetNames } from "../skill-targets";
 import type { Config } from "../config";
 import { CliError, EXIT_USAGE } from "../errors";
 import { loadApiContract, loadContractCatalog } from "../contracts/loader";
+import { timeWindow } from "../time-window";
 import { chineseDescription } from "./completion-zh";
 import type { ApiContract, ApiOperation } from "../contracts/types";
 import {
@@ -208,6 +209,7 @@ function operationFlagItems(operation: ApiOperation): CompletionItem[] {
     option("--body-json", "lossless JSON request body"),
     option("--body-file", "read JSON body from a file or -"),
   );
+  if (timeWindow(operation)) items.push(option("--since", "look back by a duration"));
   if (operation.method === "GET") {
     items.push(
       option("--all", "fetch every page"),
@@ -272,7 +274,7 @@ async function candidates(words: string[], deps: CompletionDeps): Promise<Comple
       return [];
     }
   }
-  if (previous === "--host" || previous === "--config-file" || previous === "--out-file" || previous === "--env" || previous === "--timeout" || previous === "--timeout-seconds" || previous === "--public-key" || previous === "--max-items") {
+  if (previous === "--host" || previous === "--config-file" || previous === "--out-file" || previous === "--env" || previous === "--timeout" || previous === "--timeout-seconds" || previous === "--public-key" || previous === "--max-items" || previous === "--since") {
     return [];
   }
 

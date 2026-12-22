@@ -29,6 +29,7 @@ const labels: Record<string, string> = {
   "lossless JSON request body": "使用完整 JSON 请求体",
   "read JSON body from a file or -": "从文件或标准输入（-）读取 JSON 请求体",
   "fetch every page": "读取所有分页",
+  "look back by a duration": "查询最近一段时间",
   "cap --all": "限制 --all 返回的条数",
   "Shared skills and Claude Code": "共享目录和 Claude Code",
   "Shared skills directory": "共享 Skill 目录",

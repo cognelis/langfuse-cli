@@ -206,6 +206,9 @@ langfuse-cli api prompts create --type chat --name support \
 
 # Observations, traces, datasets, scores
 langfuse-cli api observations list --limit 10
+# Freeze a window across all pages. Use --to-start-time to anchor a past incident.
+langfuse-cli api observations list --since 30m --all --max-items 500
+langfuse-cli api prompts list --since 7d --to-updated-at 2026-01-08T00:00:00Z
 # Set TRACE_ID to a trace ID from this project.
 langfuse-cli api observations list --trace-id "$TRACE_ID"
 langfuse-cli api observations list --is-root-observation   # booleans: --flag, --flag=false or --no-flag

@@ -20,7 +20,7 @@ allowed-tools: >-
   Bash(langfuse-cli config path*)
 license: MIT
 metadata:
-  cli-version: 4.2.0
+  cli-version: 4.3.0
 ---
 
 # Langfuse
@@ -40,6 +40,8 @@ Read the bundled instructions offline with `langfuse-cli skill show`. Inspect st
 - **After an intended refresh:** run `skills status` again, then reload the agent context. `current` proves managed file contents match this CLI's bundle; it does not prove the agent has loaded them.
 
 `skills status` reports `current`, `different`, `missing` (no SKILL.md), or `unreadable`. It returns installed and bundled versions, paths, and relative file lists without printing file contents. Without `--check`, exit 0 means inspection completed. Read `data[].status` to check alignment.
+
+Use `api observations list --since 30m` for recent observations. On GET operations with paired time filters, `--since` accepts positive whole seconds, minutes, hours or days (s, m, h, d). It replaces the lower bound. Supply the matching `--to-start-time`, `--to-timestamp` or `--to-updated-at` with a timezone for a reproducible window. Otherwise the end is fixed at invocation time for all pages. Check operation help before use.
 
 ## Review one API request locally
 

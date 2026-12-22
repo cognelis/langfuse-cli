@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { setTimeWindow, timeWindow } from "./time-window";
 import { checkOutputPath } from "./output-path";
 import { readFile } from "node:fs/promises";
 import { text as streamText } from "node:stream/consumers";
@@ -634,6 +635,11 @@ function printOperationHelp(operation: ApiOperation, outFile?: string): void {
     lines.push("  --body-json <json>             Lossless JSON body");
     lines.push("  --body-file <path|->          JSON body from file or stdin");
   }
+  const window = timeWindow(operation);
+  if (window) {
+    lines.push(annotate("--since <duration>", undefined,
+      `Look back 30s, 15m, 1h or 7d from --${window.to.cliName} or now. Replaces --${window.from.cliName}.`));
+  }
   if (operation.pagination) {
     lines.push(
       `  --all                          Fetch every ${operation.pagination === "cursor" ? "cursor page" : "page"} (bounded by --max-items)`,
@@ -928,6 +934,7 @@ export async function parseOperationInput(
     headers: {},
     cookies: {},
   };
+  let since: string | undefined;
   const parameterByFlag = new Map<string, ApiParameter>();
   for (const parameter of operation.parameters) {
     if (parameter.location !== "path") {
@@ -974,6 +981,11 @@ export async function parseOperationInput(
       } else {
         afterBoolean ??= { name: option.name, value: next };
       }
+    }
+    if (option.name === "since" && !parameter && !bodyField) {
+      if (option.negated || raw === undefined || since !== undefined) throw new CliError("Specify --since once with a duration");
+      since = raw;
+      continue;
     }
     if (option.name === "body-json") {
       if (raw === undefined) throw new CliError("--body-json requires a value");
@@ -1040,6 +1052,8 @@ export async function parseOperationInput(
     if (!parameter) throw new CliError(`Missing path parameter contract: ${name}`);
     input.path[name] = parseJsonValue(positionals[index], parameter.kind);
   }
+  // Freeze the window before any page is fetched, including during offline previews.
+  if (since !== undefined) setTimeWindow(operation, input.query, since);
   for (const parameter of operation.parameters) {
     const target =
       parameter.location === "path"

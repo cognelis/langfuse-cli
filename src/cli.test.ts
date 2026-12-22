@@ -901,6 +901,37 @@ describe("pagination with --all", () => {
     };
   };
 
+  const timed = (suffix: string): ApiOperation => ({
+    ...listOperation("cursor"),
+    parameters: ["from", "to"].map(prefix => ({
+      location: "query", name: prefix + suffix,
+      cliName: prefix + suffix.replace(/[A-Z]/g, ch => "-" + ch.toLowerCase()),
+      required: false, style: "form", explode: true, kind: "string",
+    })),
+  });
+
+  test("uses the same anchored time range across cursor pages", async () => {
+    const operation = timed("StartTime");
+    const input = await parseOperationInput(operation, ["--since=30m", "--to-start-time", "2026-01-01T08:10:00+08:00"]);
+    expect(input.query).toEqual({fromStartTime:"2025-12-31T23:40:00.000Z", toStartTime:"2026-01-01T08:10:00+08:00"});
+    const client = stubClient([{data:[1],meta:{cursor:"more"}}, {data:[2],meta:{}}]);
+    await callAllPages(client,operation,input);
+    expect(client.calls[1]).toEqual({...client.calls[0],cursor:"more"});
+  });
+
+  test("resolves relative windows only for compatible operations", async () => {
+    for (const suffix of ["Timestamp", "UpdatedAt"]) {
+      const {query} = await parseOperationInput(timed(suffix), ["--since","2d"]);
+      expect(Date.parse(String(query["to"+suffix])) - Date.parse(String(query["from"+suffix]))).toBe(172800000);
+    }
+    for (const extra of [["--since","0h"],["--since","1y"],["--since","99999999999999999m"],
+      ["--since","1h","--since","1h"],["--from-timestamp","x","--since","1h"],
+      ["--since","1h","--to-timestamp","2026-02-30T00:00:00Z"],["--no-since","1h"]]) {
+      await expect(parseOperationInput(timed("Timestamp"),extra)).rejects.toThrow();
+    }
+    await expect(parseOperationInput(listOperation("page"),["--since","5m"])).rejects.toThrow("--since");
+  });
+
   test("extracts --all and --max-items and validates usage", () => {
     const flags = extractPaginationFlags(["--limit", "5", "--all", "--max-items", "20"]);
     expect(flags).toEqual({ tokens: ["--limit", "5"], all: true, maxItems: 20 });
