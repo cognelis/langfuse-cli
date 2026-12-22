@@ -303,3 +303,13 @@ jobs:
 
       - name: Publish
         run: npm publish --ignore-scripts
+
+  homebrew:
+    needs: npm
+    if: github.repository == 'cognelis/langfuse-cli'
+    permissions:
+      contents: read
+    uses: cognelis/homebrew-tools/.github/workflows/verify-cli.yml@47d338c876d3c5c9a25e5b258f5959f4c1b41e09
+    with:
+      repo: langfuse-cli
+      tag: ${{ inputs.tag || github.ref_name }}

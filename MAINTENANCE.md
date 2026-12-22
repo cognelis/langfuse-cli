@@ -188,7 +188,7 @@ git push origin main
 git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z
 ```
 
-[`release.yml`](.github/workflows/release.yml) then runs four stages, each
+[`release.yml`](.github/workflows/release.yml) then runs five stages, each
 gating the next:
 
 | Stage | What it does |
@@ -197,6 +197,9 @@ gating the next:
 | `binaries` | Six parallel jobs, one per platform, each building **and starting** its own standalone executable |
 | `release` | Re-hashes every artifact, then publishes the GitHub release with the binaries, `checksums.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.md` and the changelog section |
 | `npm` | Verifies the packed tarball and publishes through **npm trusted publishing (OIDC)** |
+| `homebrew` | Verifies the published tag and tests the candidate formula on macOS with read-only access |
+
+The [tap workflow](https://github.com/cognelis/homebrew-tools/actions/workflows/sync.yml) checks npm every ten minutes and publishes verified upgrades. To retry Homebrew alone, run **Sync CLI releases** on the tap's `main` branch. Leave the published tag and npm package unchanged.
 
 The tarball check confirms the package carries the CLI, the API contracts and
 the Skill — and that it carries none of the standalone executables. No npm
