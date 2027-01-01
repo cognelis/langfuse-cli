@@ -2029,7 +2029,12 @@ test.skipIf(process.platform !== "darwin")("persists backend selection and isola
     const node = Bun.which("node")!;
     await writeFile(fixture, `#!${node}
 const fs = require('node:fs');
-const args = process.argv.slice(2);
+let args = process.argv.slice(2);
+if (args.length === 1 && args[0] === '-i') {
+  const line = fs.readFileSync(0, 'ascii');
+  if (line.length >= 4096 || line.trim().includes('\\n')) process.exit(1);
+  args = line.trim().split(' ');
+}
 const path = process.env.MOCK_VAULT;
 const data = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path, 'utf8')) : {};
 const name = args[args.indexOf('-a') + 1];
@@ -2037,7 +2042,9 @@ if (args[0] === 'find-generic-password') {
   if (!Object.hasOwn(data, name)) process.exit(44);
   process.stdout.write(data[name] + '\\n');
 } else {
-  if (args[0] === 'add-generic-password') data[name] = fs.readFileSync(0, 'utf8').split('\\n')[0];
+  if (args[0] === 'add-generic-password') data[name] = args.at(-1) === '-w'
+    ? fs.readFileSync(0, 'utf8').split('\\n')[0].slice(0, 128)
+    : Buffer.from(args[args.indexOf('-X')+1], 'hex').toString('utf8');
   else if (args[0] === 'delete-generic-password') delete data[name];
   else process.exit(1);
   fs.writeFileSync(path, JSON.stringify(data));
@@ -2073,9 +2080,10 @@ if (args[0] === 'find-generic-password') {
     const file = join(root, "one.json.credentials.json");
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({shared: "rotated-to-file"});
     expect(runCli("one.json", ["profile", "show", "shared"]).store).toBe("file");
-    expect(runCli("one.json", login, "rotated-to-keychain").store).toBe("macos-keychain");
+    const long = "test-key/+=".repeat(64);
+    expect(runCli("one.json", login, long).store).toBe("macos-keychain");
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({});
-    expect(Object.values(JSON.parse(await readFile(vault, "utf8"))).sort()).toEqual(["fixture-two.json", "rotated-to-keychain"]);
+    expect(Object.values(JSON.parse(await readFile(vault, "utf8"))).sort()).toEqual(["fixture-two.json", long]);
     runCli("one.json", ["profile", "remove", "shared"]);
     expect(Object.values(JSON.parse(await readFile(vault, "utf8")))).toEqual(["fixture-two.json"]);
     const denied = Bun.spawnSync([node, resolve(import.meta.dirname, "../bin/langfuse-cli.mjs"), "--config-file", join(root, "two.json"),

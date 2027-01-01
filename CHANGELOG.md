@@ -10,6 +10,12 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+## [4.3.2] - 2027-01-01
+
+### Fixed
+
+- Preserve secret keys longer than 128 bytes when saving or rotating a profile in macOS Keychain. Run `auth login` again if an earlier save failed.
+
 ## [4.3.1] - 2026-12-22
 
 ### Fixed

@@ -20,7 +20,7 @@ allowed-tools: >-
   Bash(langfuse-cli config path*)
 license: MIT
 metadata:
-  cli-version: 4.3.1
+  cli-version: 4.3.2
 ---
 
 # Langfuse
@@ -54,6 +54,8 @@ Choose one complete body source: a single `--body-json` or `--body-file <path|->
 Inspect `profile list --json` and read `.data.current` and `.data.profiles[].name` before selecting a target. Use `--profile NAME` for one call and `profile use NAME` for persistent selection. Adding a profile leaves the selection alone. Removing the active profile clears it. `auth status` shows the configured source locally, while `auth check` verifies access. `--timeout-seconds N` takes seconds and legacy `--timeout N` takes milliseconds.
 
 Use `--out-file PATH` to export a complete JSON envelope and `--raw` to export its payload. Files are replaced atomically and errors on stderr have `error.code` and `error.message`. Read `skill show` and `completion zsh` as plain text. Inspect the bundled and installed Skill with `skills status --target NAME`. Set completion descriptions with `config set language en|zh` (default `en`).
+
+For secrets that exceed the macOS `security` command buffer, the CLI uses `/usr/bin/osascript` to write directly to the same Keychain through Security.framework. macOS may ask you to approve access.
 
 Select the credential backend with `config set credential-store keychain|file`. Switching the default preserves existing profile references. A successful `auth login` or `init` saves the replacement to the effective default and clears the previous copy. Include `--migrate` to move all saved credentials to the selected backend. File storage requires the operator to confirm in a terminal. Read `credentialStore` and `migrated` in the receipt. After upgrading to 4.0.0, have the operator run `langfuse-cli --config-file PATH auth login --profile NAME` for any custom config that previously shared a keychain entry or credential file. Use `skills status --target NAME` to inspect missing or changed references; installation preserves extra files and refuses symlinks, non-regular files and unreadable managed paths.
 

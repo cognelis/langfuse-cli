@@ -170,6 +170,8 @@ Changing an instance address with `profile update <name> --host <url>` clears th
 | Windows | DPAPI, per-user encryption | `powershell` |
 | fallback | `credentials.json`, mode 0600 | — |
 
+For secrets that exceed the macOS `security` command buffer, the CLI uses `/usr/bin/osascript` to write directly to the same Keychain through Security.framework. macOS may ask you to approve access.
+
 Set the default for new credentials with `langfuse-cli config set credential-store keychain` or `langfuse-cli config set credential-store file`. File storage uses private 0600 plaintext files and requires interactive confirmation when selected. Existing profiles continue reading their saved backend until `auth login` or `init` replaces the key. A replacement is saved to the effective default (including an environment override), and the old entry is cleared after commit. Add `--migrate` to copy and verify credentials across all profiles, switch their references together and remove the old entries. The receipt includes `credentialStore` and the number `migrated`. Inspect the preference with `config show`.
 
 `LANGFUSE_CREDENTIAL_STORE=system` (or `keychain`) and `LANGFUSE_CREDENTIAL_STORE=file` still override the default backend for new credentials in the current process. With no explicit preference the CLI detects the system store and falls back to the private file when the platform tool is unavailable. Profile references continue to select the store containing each saved key.

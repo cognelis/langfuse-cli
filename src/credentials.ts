@@ -102,8 +102,24 @@ async function commandExists(command: string): Promise<boolean> {
   }
 }
 
-// macOS: the login keychain via `security`. `-w` without a value reads the
-// secret from stdin, prompting twice, so the value is fed twice.
+// security -i splits lines at 4096 bytes. Pass longer values to Security.framework on stdin.
+const writeLongSecret = `ObjC.import("Security")
+function run([service, account]) {
+  const key = ObjC.castRefToObject
+  const item = $.NSMutableDictionary.alloc.init
+  item.setObjectForKey(key($.kSecClassGenericPassword), key($.kSecClass))
+  item.setObjectForKey($(service), key($.kSecAttrService))
+  item.setObjectForKey($(account), key($.kSecAttrAccount))
+  const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
+  const changes = $.NSDictionary.dictionaryWithObjectForKey(data, key($.kSecValueData))
+  let status = $.SecItemUpdate(item, changes)
+  if (status === -25300) {
+    item.addEntriesFromDictionary(changes)
+    status = $.SecItemAdd(item, Ref())
+  }
+  if (status !== 0) throw Error("Keychain write failed")
+}`;
+
 const macosKeychain: CredentialStore = {
   id: "macos-keychain",
   description: "macOS login keychain (security)",
@@ -125,24 +141,16 @@ const macosKeychain: CredentialStore = {
   },
 
   async set(account, secret) {
-    const result = await runCommand(
-      "security",
-      [
-        "add-generic-password",
-        "-a",
-        account,
-        "-s",
-        CREDENTIAL_SERVICE,
-        "-U",
-        "-w",
-      ],
-      `${secret}\n${secret}\n`,
-    );
+    if (!/^[A-Za-z0-9:._-]+$/.test(account)) {
+      throw new CliError("Invalid macOS keychain account", EXIT_CONFIG);
+    }
+    // The -w prompt silently truncates at 128 bytes. Hex keeps input out of the command grammar.
+    const line = `add-generic-password -U -a ${account} -s ${CREDENTIAL_SERVICE} -X ${Buffer.from(secret).toString("hex")}\n`;
+    const result = line.length < 4096
+      ? await runCommand("security", ["-i"], line)
+      : await runCommand("/usr/bin/osascript", ["-l", "JavaScript", "-e", writeLongSecret, "--", CREDENTIAL_SERVICE, account], secret);
     if (result.code !== 0) {
-      throw new CliError(
-        `Cannot store the secret key in the macOS keychain: ${result.stderr.trim() || `exit ${result.code}`}`,
-        EXIT_CONFIG,
-      );
+      throw new CliError("Cannot store the secret key in the macOS keychain", EXIT_CONFIG);
     }
   },
 
