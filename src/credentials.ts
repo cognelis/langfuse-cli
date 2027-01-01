@@ -10,7 +10,7 @@
 // config file, where they stay reviewable.
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { lstat, mkdir, open, rm } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -32,15 +32,20 @@ export interface CredentialStore {
   delete(account: string): Promise<void>;
 }
 
-export type StoreKind = "keychain" | "file";
+export type StoreKind = "keychain" | "security" | "file";
 
 export function storeKind(store: CredentialStore): StoreKind {
+  if (store.id === "security") return "security";
   return store.systemBacked ? "keychain" : "file";
 }
 
 export function parseStoreKind(value: unknown): StoreKind {
   if (value === "keychain" || value === "file") return value;
-  throw new CliError("Expected credential-store keychain or file", 2);
+  if (value === "security") {
+    if (process.platform !== "darwin") throw new CliError("The security credential store requires macOS", 2);
+    return value;
+  }
+  throw new CliError("Expected credential-store keychain, security (macOS) or file", 2);
 }
 
 /** Non-default config files never share keychain entries, even for matching profile names. */
@@ -68,6 +73,7 @@ function runCommand(
 ): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
+      timeout: command === securityTool || command === "/usr/bin/osascript" ? 60_000 : undefined,
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
@@ -120,13 +126,14 @@ function run([service, account]) {
   if (status !== 0) throw Error("Keychain write failed")
 }`;
 
+const securityTool = "/usr/bin/security";
 const macosKeychain: CredentialStore = {
   id: "macos-keychain",
   description: "macOS login keychain (security)",
   systemBacked: true,
 
   async get(account) {
-    const result = await runCommand("security", [
+    const result = await runCommand(securityTool, [
       "find-generic-password",
       "-a",
       account,
@@ -147,7 +154,7 @@ const macosKeychain: CredentialStore = {
     // The -w prompt silently truncates at 128 bytes. Hex keeps input out of the command grammar.
     const line = `add-generic-password -U -a ${account} -s ${CREDENTIAL_SERVICE} -X ${Buffer.from(secret).toString("hex")}\n`;
     const result = line.length < 4096
-      ? await runCommand("security", ["-i"], line)
+      ? await runCommand(securityTool, ["-i"], line)
       : await runCommand("/usr/bin/osascript", ["-l", "JavaScript", "-e", writeLongSecret, "--", CREDENTIAL_SERVICE, account], secret);
     if (result.code !== 0) {
       throw new CliError("Cannot store the secret key in the macOS keychain", EXIT_CONFIG);
@@ -155,7 +162,7 @@ const macosKeychain: CredentialStore = {
   },
 
   async delete(account) {
-    const result = await runCommand("security", [
+    const result = await runCommand(securityTool, [
       "delete-generic-password",
       "-a",
       account,
@@ -378,25 +385,26 @@ const windowsStore: CredentialStore = {
 export interface CredentialStoreOptions {
   /** Fallback path used when no system credential store is reachable. */
   fallbackPath: string;
-  /** Force the file backend, for tests and for hosts without a keyring. */
-  forceFile?: boolean;
-  requireSystem?: boolean;
+  /** Explicit choices never fall back to a different store. */
+  kind?: StoreKind;
   keychainScope?: string;
 }
 
 export async function resolveCredentialStore(
   options: CredentialStoreOptions,
 ): Promise<CredentialStore> {
-  if (options.forceFile) return fileStore(options.fallbackPath);
-  if (process.platform === "darwin" && (await commandExists("security"))) {
-    return scopedKeychain(macosKeychain, options.keychainScope);
+  if (options.kind === "file") return fileStore(options.fallbackPath);
+  if (process.platform === "darwin" && existsSync(securityTool)) {
+    const store = options.kind === "security" ? {...macosKeychain, id: "security"} : macosKeychain;
+    return scopedKeychain(store, options.keychainScope);
   }
+  if (options.kind === "security") throw new CliError("The security credential store requires /usr/bin/security on macOS", EXIT_CONFIG);
   if (process.platform === "linux" && (await commandExists("secret-tool"))) {
     return scopedKeychain(libsecret, options.keychainScope);
   }
   if (process.platform === "win32" && (await commandExists("powershell"))) {
     return scopedKeychain(windowsStore, options.keychainScope);
   }
-  if (options.requireSystem) throw new CliError("No system credential store is available; install the platform credential tool or explicitly choose LANGFUSE_CREDENTIAL_STORE=file.", EXIT_CONFIG);
+  if (options.kind === "keychain") throw new CliError("No system credential store is available; install the platform credential tool or explicitly choose LANGFUSE_CREDENTIAL_STORE=file.", EXIT_CONFIG);
   return fileStore(options.fallbackPath);
 }

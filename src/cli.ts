@@ -243,7 +243,7 @@ async function runtimeConfig(globals: ParsedGlobals): Promise<RuntimeConfig> {
   const openStore = (kind: StoreKind): Promise<CredentialStore> => {
     let result = backends.get(kind);
     if (!result) {
-      result = resolveCredentialStore({...options, forceFile: kind === "file", requireSystem: kind === "keychain"});
+      result = resolveCredentialStore({...options, kind});
       backends.set(kind, result);
     }
     return result;
@@ -253,11 +253,11 @@ async function runtimeConfig(globals: ParsedGlobals): Promise<RuntimeConfig> {
   const forced = env.LANGFUSE_CREDENTIAL_STORE;
   const selected = forced ? (forced === "system" ? "keychain" : parseStoreKind(forced)) : configFile.credentialStore;
   const base: CredentialStore = offline || selected === "file" ? await openStore("file")
-    : selected === "keychain" ? {
-      id: "keychain", description: "system keychain", systemBacked: true,
-      get: async name => (await openStore("keychain")).get(name),
-      set: async (name, value) => (await openStore("keychain")).set(name, value),
-      delete: async name => (await openStore("keychain")).delete(name),
+    : selected ? {
+      id: selected, description: "system keychain", systemBacked: true,
+      get: async name => (await openStore(selected)).get(name),
+      set: async (name, value) => (await openStore(selected)).set(name, value),
+      delete: async name => (await openStore(selected)).delete(name),
     } : await resolveCredentialStore(options);
   const forProfile = async (name: string) => {
     const reference = configFile.profile(name)?.credentialStore;
@@ -1826,7 +1826,7 @@ export async function run(argv: string[]): Promise<void> {
       if (command === "profile") writeOutput(file, PROFILE_USAGE);
       else if (command === "skills") writeOutput(file, "Usage: langfuse-cli skill show | skills targets | status|install [--target NAME | --dir ROOT] (default: all; install supports --dry-run; status supports --check to exit 1 unless all current)\n");
       else if (command === "auth") writeOutput(file, "Usage: langfuse-cli auth login|status|check|logout [--profile NAME]\n");
-      else if (command === "config") writeOutput(file, "Usage: langfuse-cli config path | show | use NAME | set default-profile NAME | set language en|zh | set credential-store keychain|file [--migrate]\n");
+      else if (command === "config") writeOutput(file, "Usage: langfuse-cli config path | show | use NAME | set default-profile NAME | set language en|zh | set credential-store keychain|security|file [--migrate] (security requires macOS)\n");
       else if (["init", "doctor", "version", "completion"].includes(command)) printHelp(file);
       else throw new CliError(`Unknown help topic: ${command}`);
       return;

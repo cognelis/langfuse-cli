@@ -328,7 +328,11 @@ async function candidates(words: string[], deps: CompletionDeps): Promise<Comple
     // `profile show|use|remove|update <name>` takes a profile name.
     if (head === "config" && second === "set" && !third) return [literal("default-profile", "Default profile"), literal("language", "Completion language"), literal("credential-store", "Credential store")];
     if (head === "config" && second === "set" && third === "credential-store") {
-      if (parts.length === 3) return [literal("keychain", "System keychain"), literal("file", "Private local file")];
+      if (parts.length === 3) return [
+        literal("keychain", "System keychain"),
+        ...(process.platform === "darwin" ? [literal("security", "macOS keychain via security")] : []),
+        literal("file", "Private local file"),
+      ];
       return [option("--migrate", "Migrate stored credentials"), ...LOCAL_FLAGS];
     }
     if (head === "config" && second === "set" && third === "language" && parts.length === 3) return [literal("en", "English"), literal("zh", "Chinese")];

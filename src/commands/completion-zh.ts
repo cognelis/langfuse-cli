@@ -121,6 +121,7 @@ const labels: Record<string, string> = {
   "Credential store": "凭据存储",
   "Chinese": "中文",
   "System keychain": "系统钥匙串",
+  "macOS keychain via security": "通过 security 访问 macOS 钥匙串",
   "Private local file": "本地私有文件",
   "Choose automatically": "自动选择",
   "JSON envelope": "JSON 封装",

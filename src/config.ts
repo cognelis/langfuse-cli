@@ -304,7 +304,7 @@ export class Config {
       if (value !== null) {
         const target = credential.target ?? source;
         const write: CredentialWrite = {name, target, value, previousTarget: await target.get(name)};
-        if (oldReference !== null && storeKind(source) !== storeKind(target)) {
+        if (oldReference !== null && source.systemBacked !== target.systemBacked) {
           const previous = await source.get(name);
           if (previous !== null) write.cleanup = {store: source, previous};
         }
@@ -343,6 +343,11 @@ export class Config {
         const sourceKind = ref ?? previousDefault;
         references.set(name, sourceKind);
         if (!migrate || sourceKind === kind) continue;
+        // keychain and security address the same macOS item. Never retire it as a separate copy.
+        if (sourceKind !== "file" && kind !== "file") {
+          references.set(name, kind);
+          continue;
+        }
         const source = await openStore(sourceKind);
         const value = await source.get(name);
         if (value === null) {

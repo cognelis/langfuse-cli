@@ -2021,6 +2021,25 @@ test("completion callbacks read explicit configuration and recover from broken J
   }
 });
 
+test("security is a macOS-only credential store and never selects a file", async () => {
+  await scratchCli(async cli => {
+    delete process.env.LANGFUSE_CREDENTIAL_STORE;
+    const result = await cli("config", "set", "credential-store", "security", "--migrate");
+    if (process.platform !== "darwin") {
+      expect(result.stderr).toContain("macOS");
+      expect(result.stdout).toBe("");
+      return;
+    }
+    expect(JSON.parse(result.stdout).data).toMatchObject({credentialStore: "security", migrated: 0});
+    expect(JSON.parse((await cli("config", "show")).stdout).data).toMatchObject({
+      credentialStore: "security", credentialStoreDetails: {id: "security", systemBacked: true},
+    });
+    await cli("config", "set", "credential-store", "keychain");
+    process.env.LANGFUSE_CREDENTIAL_STORE = "security";
+    expect(JSON.parse((await cli("config", "show")).stdout).data.credentialStoreDetails.id).toBe("security");
+  });
+});
+
 test.skipIf(process.platform !== "darwin")("persists backend selection and isolates keychain accounts for sibling configurations", async () => {
   const root = await mkdtemp(join(tmpdir(), "langfuse-mock-keychain-"));
   try {
@@ -2050,7 +2069,15 @@ if (args[0] === 'find-generic-password') {
   fs.writeFileSync(path, JSON.stringify(data));
 }
 `, {mode: 0o700});
-    const env = {...process.env, HOME: root, PATH: root + ":" + process.env.PATH, MOCK_VAULT: vault};
+    // Redirect the absolute system tool only inside this disposable CLI process.
+    const preload = join(root, "mock.cjs");
+    await writeFile(preload, `
+const child = require('node:child_process');
+const original = child.spawn;
+child.spawn = (program, ...args) => original(program === '/usr/bin/security' ? ${JSON.stringify(fixture)} : program, ...args);
+require('node:module').syncBuiltinESMExports();
+`);
+    const env = {...process.env, HOME: root, NODE_OPTIONS: "--require=" + preload, MOCK_VAULT: vault};
     delete env.LANGFUSE_CREDENTIAL_STORE;
     const runCli = (config: string, args: string[], input = "", initialFile = false) => {
       const result = Bun.spawnSync([node, resolve(import.meta.dirname, "../bin/langfuse-cli.mjs"), "--config-file", join(root, config), ...args], {
@@ -2084,6 +2111,19 @@ if (args[0] === 'find-generic-password') {
     expect(runCli("one.json", login, long).store).toBe("macos-keychain");
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({});
     expect(Object.values(JSON.parse(await readFile(vault, "utf8"))).sort()).toEqual(["fixture-two.json", long]);
+    const select = ["config", "set", "credential-store"];
+    expect(runCli("one.json", [...select, "security"]).migrated).toBe(0);
+    expect(runCli("one.json", ["profile", "show", "shared"]).store).toBe("macos-keychain");
+    // Rotating across aliases must never clean up the new value as an old copy.
+    expect(runCli("one.json", login, "same-entry").store).toBe("security");
+    expect(runCli("one.json", [...select, "keychain", "--migrate"]).migrated).toBe(0);
+    expect(runCli("one.json", [...select, "security", "--migrate"]).migrated).toBe(0);
+    expect(runCli("one.json", ["profile", "show", "shared"])).toMatchObject({store: "security", hasSecret: true});
+    expect(Object.values(JSON.parse(await readFile(vault, "utf8"))).sort()).toEqual(["fixture-two.json", "same-entry"]);
+    expect(runCli("one.json", login, "to-file", true).store).toBe("file");
+    expect(runCli("one.json", [...select, "security", "--migrate"]).migrated).toBe(1);
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({});
+    expect(Object.values(JSON.parse(await readFile(vault, "utf8"))).sort()).toEqual(["fixture-two.json", "to-file"]);
     runCli("one.json", ["profile", "remove", "shared"]);
     expect(Object.values(JSON.parse(await readFile(vault, "utf8")))).toEqual(["fixture-two.json"]);
     const denied = Bun.spawnSync([node, resolve(import.meta.dirname, "../bin/langfuse-cli.mjs"), "--config-file", join(root, "two.json"),

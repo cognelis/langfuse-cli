@@ -121,11 +121,13 @@ langfuse-cli --profile prod api projects list
 | Windows | 当前用户的 DPAPI 加密存储 | `powershell` |
 | 系统存储不可用时 | `credentials.json`，权限 0600 | 文件后备存储 |
 
+在 macOS 上，运行 `langfuse-cli config set credential-store security --migrate` 可显式选择 `/usr/bin/security`。macOS 上的 `keychain` 也使用这个系统工具。加上 `--migrate` 在两者间切换时会保留原条目，复制数量为 0。文件中的密钥会复制并验证。不加 `--migrate` 时，已有 profile 保留原后端。显式选择这两种方式都不会自动转存到明文文件。安排后台任务前，建议先在终端验证访问。
+
 当密钥长度超过 macOS `security` 命令的缓冲区时，CLI 会通过 `/usr/bin/osascript` 调用 Security.framework 写入同一钥匙串。macOS 可能提示授权访问。
 
 运行 `langfuse-cli config set credential-store keychain` 或 `langfuse-cli config set credential-store file` 可持久设置新凭据的存储位置。选择本地明文文件时需要在交互终端确认，文件权限为 0600。已保存的 profile 仍从原后端读取。再次运行 `auth login` 或 `init` 替换密钥时，会使用当前默认后端（包括环境变量覆盖），提交成功后清理原条目。添加 `--migrate` 会复制并验证所有待迁移的密钥，再统一切换引用、清理旧凭据。回执中 `credentialStore` 是目标后端，`migrated` 是迁移数量。使用 `config show` 查看设置。
 
-`LANGFUSE_CREDENTIAL_STORE=system`（或 `keychain`）及 `LANGFUSE_CREDENTIAL_STORE=file` 继续覆盖本次进程中新凭据的默认后端。没有显式设置时，CLI 自动探测系统工具，工具不可用时使用受限文件。已保存凭据仍按各自的后端引用读取。
+`LANGFUSE_CREDENTIAL_STORE=security`（macOS）、`LANGFUSE_CREDENTIAL_STORE=system`（或 `keychain`）及 `LANGFUSE_CREDENTIAL_STORE=file` 继续覆盖本次进程中新凭据的默认后端。没有显式设置时，CLI 自动探测系统工具，工具不可用时使用受限文件。已保存凭据仍按各自的后端引用读取。
 
 默认配置继续使用原钥匙串条目。其他配置路径使用独立条目。同目录的 `config.json` 对应 `credentials.json`，其他配置文件对应 `<配置文件名>.credentials.json`。旧的自定义配置如使用了共享钥匙串条目或共享凭据文件，升级到 4.0.0 时请对每个受影响的 profile 执行一次 `langfuse-cli --config-file PATH auth login --profile NAME`，原条目会保留。
 

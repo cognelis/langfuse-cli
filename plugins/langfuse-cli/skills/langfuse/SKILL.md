@@ -20,7 +20,7 @@ allowed-tools: >-
   Bash(langfuse-cli config path*)
 license: MIT
 metadata:
-  cli-version: 4.3.2
+  cli-version: 4.4.0
 ---
 
 # Langfuse
@@ -55,9 +55,11 @@ Inspect `profile list --json` and read `.data.current` and `.data.profiles[].nam
 
 Use `--out-file PATH` to export a complete JSON envelope and `--raw` to export its payload. Files are replaced atomically and errors on stderr have `error.code` and `error.message`. Read `skill show` and `completion zsh` as plain text. Inspect the bundled and installed Skill with `skills status --target NAME`. Set completion descriptions with `config set language en|zh` (default `en`).
 
+On macOS, `langfuse-cli config set credential-store security --migrate` explicitly selects `/usr/bin/security`. The macOS `keychain` backend uses the same tool. Switching between them with `--migrate` preserves the same items and reports zero copies. Credentials stored in files are copied and verified. Without `--migrate`, existing profiles keep their saved backend. Neither explicit system option falls back to a plaintext file. Test access in a terminal before scheduling unattended work.
+
 For secrets that exceed the macOS `security` command buffer, the CLI uses `/usr/bin/osascript` to write directly to the same Keychain through Security.framework. macOS may ask you to approve access.
 
-Select the credential backend with `config set credential-store keychain|file`. Switching the default preserves existing profile references. A successful `auth login` or `init` saves the replacement to the effective default and clears the previous copy. Include `--migrate` to move all saved credentials to the selected backend. File storage requires the operator to confirm in a terminal. Read `credentialStore` and `migrated` in the receipt. After upgrading to 4.0.0, have the operator run `langfuse-cli --config-file PATH auth login --profile NAME` for any custom config that previously shared a keychain entry or credential file. Use `skills status --target NAME` to inspect missing or changed references; installation preserves extra files and refuses symlinks, non-regular files and unreadable managed paths.
+Select the credential backend with `config set credential-store keychain|security|file`. Switching the default preserves existing profile references. A successful `auth login` or `init` saves the replacement to the effective default and clears the previous copy. Use `LANGFUSE_CREDENTIAL_STORE=security` to select the macOS tool for new credentials in this process. File storage requires the operator to confirm in a terminal. Read `credentialStore` and `migrated` in the receipt. After upgrading to 4.0.0, have the operator run `langfuse-cli --config-file PATH auth login --profile NAME` for any custom config that previously shared a keychain entry or credential file. Use `skills status --target NAME` to inspect missing or changed references; installation preserves extra files and refuses symlinks, non-regular files and unreadable managed paths.
 
 Use `--out-file` with a regular file separate from the configuration, its lock and managed credentials. When using `--all`, missing page counts, mismatched page numbers or premature final pages abort the export. An HTML login page is a failed connection check even when the proxy returns HTTP 200.
 

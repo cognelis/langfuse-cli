@@ -10,6 +10,12 @@ version 2.0.0 is the first release of the fork and diverges from upstream 1.2.0.
 
 ## [Unreleased]
 
+## [4.4.0] - 2027-01-01
+
+### Added
+
+- Select `security` explicitly on macOS with `config set credential-store security` or `LANGFUSE_CREDENTIAL_STORE=security`. This uses `/usr/bin/security` and never falls back to a plaintext file. With `--migrate`, switching between `keychain` and `security` keeps each existing item in place.
+
 ## [4.3.2] - 2027-01-01
 
 ### Fixed
